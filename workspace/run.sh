@@ -1,3 +1,1 @@
-cd HDnn-PIM-Opt/
-python3 -m sim --config-path ../../conf
-cd ../
+python3 run_exploration.py --path2 --eda-host EDA_SERVER_IP --eda-port 5000
