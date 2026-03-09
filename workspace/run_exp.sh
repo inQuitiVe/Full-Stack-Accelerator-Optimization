@@ -1,6 +1,6 @@
 #!/bin/sh
 #
-# run_exp.sh — 22-point experiment runner for Path 2/Path 3 validation
+# run_exp.sh — 32-point experiment runner for Path 2/Path 3 validation
 #
 # Usage:
 #   ./run_exp.sh   # Path 1 + Path 2 + Path 3 (full validation, default)
@@ -9,7 +9,7 @@
 #   EDA_HOST  — EDA Server IP (default: EDA_SERVER_IP)
 #   EDA_PORT  — EDA Server port (default: 5000)
 #   SYNTH_MODE — fast | slow (default: fast)
-#   OUTPUT    — Output JSON path (default: auto by mode, e.g. dse_22_p1p2p3.json)
+#   OUTPUT    — Output JSON path (default: auto by mode, e.g. dse_32_p1p2p3.json)
 #
 
 set -e
@@ -25,12 +25,12 @@ SYNTH_MODE="${SYNTH_MODE:-fast}"
 EXTRA_ARGS="--path2 --path3"
 
 echo "=============================================="
-echo "22-Point Differentiated Experiment"
+echo "32-Point Differentiated Experiment"
 echo "  Working directory: ${WORKSPACE_DIR}"
 echo "  EDA_HOST=${EDA_HOST} EDA_PORT=${EDA_PORT}"
 echo "  SYNTH_MODE=${SYNTH_MODE}"
 echo "  Mode: Path 1 + Path 2 + Path 3 (full)"
-echo "  Output: dse_22_p1p2p3.json"
+echo "  Output: dse_32_p1p2p3.json"
 echo "=============================================="
 
 if [ -n "${OUTPUT}" ]; then
@@ -49,4 +49,4 @@ else
 fi
 
 echo ""
-echo "Done. Check workspace/ for dse_22_p1p2p3.json (22 data points)"
+echo "Done. Check workspace/ for dse_32_p1p2p3.json (32 data points)"
