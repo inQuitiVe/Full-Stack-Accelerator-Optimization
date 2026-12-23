@@ -32,10 +32,10 @@ set TSMC_PDK_PATH /opt/lib/tsmc/211005/tcbn40ulpbwp40_c170815_130d/TSMCHOME/digi
 # otherwise fall back to the common local checkout path.
 if {[file isdirectory [file normalize [pwd]/../patternet_update]]} {
     set PNET_PATH [file normalize [pwd]/../patternet_update]
-} elseif {[file isdirectory /path/to/patternet_update]} {
-    set PNET_PATH /path/to/patternet_update
+} elseif {[info exists ::env(PATTERNET_DIR)] && [file isdirectory $::env(PATTERNET_DIR)]} {
+    set PNET_PATH $::env(PATTERNET_DIR)
 } else {
-    puts "ERROR: Cannot find patternet_update. Tried: [file normalize [pwd]/../patternet_update] and /path/to/patternet_update"
+    puts "ERROR: Cannot find patternet_update. Tried: [file normalize [pwd]/../patternet_update] and the PATTERNET_DIR environment variable"
     exit 1
 }
 

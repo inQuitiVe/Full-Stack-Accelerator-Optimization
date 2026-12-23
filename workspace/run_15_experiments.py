@@ -8,7 +8,7 @@ Usage (from workspace/ directory):
   python3 run_15_experiments.py                           # Path 1 only
   python3 run_15_experiments.py --path2                   # Path 1 + Path 2
   python3 run_15_experiments.py --path2 --path3           # Path 1 + Path 2 + Path 3
-  python3 run_15_experiments.py --path2 --path3 --eda-host EDA_SERVER_IP --eda-port 5000
+  python3 run_15_experiments.py --path2 --path3 --eda-host <server> --eda-port 5000
   python3 run_15_experiments.py --path2 --synth-mode slow # Use slow (full) synthesis
 
 Output: dse_15_p1.json / dse_15_p1p2.json / dse_15_p1p2p3.json

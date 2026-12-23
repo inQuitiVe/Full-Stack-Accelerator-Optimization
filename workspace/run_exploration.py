@@ -6,7 +6,7 @@ Usage (from workspace/ directory):
   python3 run_exploration.py --path2                   # Path 1 + Path 2 (EDA synthesis)
   python3 run_exploration.py --path2 --path3           # Path 1 + Path 2 + Path 3 (gate-level sim)
   python3 run_exploration.py --path2 --path3 --top-module hd_top  # Fast scope (hd_top only)
-  python3 run_exploration.py --path2 --eda-host EDA_SERVER_IP --eda-port 5000
+  python3 run_exploration.py --path2 --eda-host <server> --eda-port 5000
 
 Usage (from repo root):
   python3 workspace/run_exploration.py

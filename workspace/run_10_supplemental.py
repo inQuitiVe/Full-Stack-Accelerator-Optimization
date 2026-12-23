@@ -8,7 +8,7 @@ Usage (from workspace/ directory):
   python3 run_10_supplemental.py                           # Path 1 only
   python3 run_10_supplemental.py --path2                   # Path 1 + Path 2
   python3 run_10_supplemental.py --path2 --path3           # Path 1 + Path 2 + Path 3
-  python3 run_10_supplemental.py --path2 --path3 --eda-host EDA_SERVER_IP
+  python3 run_10_supplemental.py --path2 --path3 --eda-host <server>
 
 Output: dse_10_supplemental_p1.json / dse_10_supplemental_p1p2.json / dse_10_supplemental_p1p2p3.json
 """
