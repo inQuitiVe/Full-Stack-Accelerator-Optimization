@@ -133,7 +133,7 @@ python3 scripts/summarize_results.py
 The full flow also needs the submodules, the Timeloop/Accelergy Docker image and a server with the tools and RTL listed under [Verification](#verification):
 
 ```bash
-git submodule update --init
+git submodule update --init --recursive
 docker compose up -d                      # with DOCKER_ARCH=amd64 or arm64
 sh setup.sh                               # in the container, in workspace/
 python3 eda_server_scripts/eda_server.py  # on the EDA server
