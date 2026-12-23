@@ -1,0 +1,15 @@
+#!/usr/bin/env python3
+"""Stand-in for VCS. It compiles nothing.
+
+It writes a `simv` that prints a made-up cycle count in the testbenches' format.
+FAKE_VCS: "ok" (default) or "crash" (exit 1, no simv).
+"""
+import os
+import sys
+from pathlib import Path
+
+if os.environ.get("FAKE_VCS", "ok") == "crash":
+    sys.exit("fake vcs: simulated crash")
+simv = Path(sys.argv[sys.argv.index("-o") + 1])
+simv.write_text("#!/bin/sh\necho '  COMPUTE CYCLES      : 1000  (ENC_PRELOAD -> oFIFO result)'\n")
+simv.chmod(0o755)

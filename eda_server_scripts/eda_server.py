@@ -52,8 +52,14 @@ logging.basicConfig(
 logger = logging.getLogger("eda_server")
 
 # ── Configuration ────────────────────────────────────────────────────────────
-HOST = "0.0.0.0"
-PORT = 5000
+# The protocol has no authentication, so listen on this machine only and reach the
+# server through an SSH tunnel. EDA_BIND overrides this on a trusted network.
+HOST = os.environ.get("EDA_BIND", "127.0.0.1")
+PORT = int(os.environ.get("EDA_PORT", "5000"))
+
+# These two values end up on a make command line, so only known words are accepted.
+VALID_SYNTH_MODES = frozenset({"slow", "fast"})
+VALID_TOP_MODULES = frozenset({"core", "hd_top"})
 SYNTH_TIMEOUT_SECONDS = 1800          # 30-minute hard timeout for DC synthesis
 
 # This server script lives in full-stack-opt/; hardware project is the sibling fsl-hd/.
@@ -67,6 +73,9 @@ REPORTS_DIR = (FSL_HD_DIR / "reports").resolve()  # DC/VCS reports written to fs
 task_queue: queue.Queue = queue.Queue()
 job_registry: Dict[int, Dict[str, Any]] = {}
 registry_lock = threading.Lock()
+
+# Parameters of the design whose netlist and reports are in REPORTS_DIR (worker thread only).
+_synthesized_params: Optional[Dict[str, Any]] = None
 
 # ── Params Logging Categories ──────────────────────────────────────────────────
 PARAMS_HARDWARE = frozenset({
@@ -153,9 +162,11 @@ def _run_synthesis(job_id: int, params: Dict[str, Any], run_path3: bool = False)
         re-parsing DC reports for timing/area consistency.
 
     Because the server processes jobs serially (single worker thread) and Path 3
-    jobs are submitted immediately after their corresponding Path 2 jobs, the DC
-    reports / netlist in REPORTS_DIR are guaranteed to belong to the same design.
+    jobs are submitted after their corresponding Path 2 jobs, the DC reports and
+    netlist normally belong to the same design. A Path 3 job whose parameters
+    differ from the last synthesized design is rejected.
     """
+    global _synthesized_params
     _set_status(job_id, "running")
     synth_mode = str(params.get("synth_mode", "slow")).strip().lower()
     top_module = str(params.get("top_module", "core")).strip().lower()
@@ -170,6 +181,7 @@ def _run_synthesis(job_id: int, params: Dict[str, Any], run_path3: bool = False)
     try:
         if not run_path3:
             # ── Path 2: fresh DC synthesis ──────────────────────────────────────
+            _synthesized_params = None
             # Step 1: Translate JSON params → config_macros.svh + synth_dse.tcl
             json_to_svh_script = WORK_DIR / "json_to_svh.py"
             translate_result = subprocess.run(
@@ -202,9 +214,12 @@ def _run_synthesis(job_id: int, params: Dict[str, Any], run_path3: bool = False)
                 raise RuntimeError(
                     "make synth failed (exit %s):\n%s" % (synth_result.returncode, err_out)
                 )
+            _synthesized_params = dict(params)
             logger.info(f"[Job {job_id}] Synthesis complete.")
         else:
             # ── Path 3: reuse existing DC artifacts ────────────────────────────
+            if params != _synthesized_params:
+                raise RuntimeError("Path 3 needs the netlist of this design: run Path 2 with the same params first.")
             logger.info("[Job %d] Path 3: reusing existing DC netlist/reports.", job_id)
             logger.info("[Job %d]   (skipping make synth)", job_id)
 
@@ -304,6 +319,12 @@ def _handle_submit(payload: Dict[str, Any]) -> Dict[str, Any]:
     # Path 3 is now triggered by a boolean flag, not by presence of hex_data.
     # The testbench uses LFSR stimuli, so no hex transfer is required.
     run_path3: bool = bool(payload.get("run_path3", False))
+
+    synth_mode = str(params.get("synth_mode", "slow")).strip().lower()
+    top_module = str(params.get("top_module", "core")).strip().lower()
+    if synth_mode not in VALID_SYNTH_MODES or top_module not in VALID_TOP_MODULES:
+        return {"job_id": job_id, "status": "error",
+                "reason": f"invalid synth_mode {synth_mode!r} or top_module {top_module!r}"}
 
     TERMINAL_STATUSES = frozenset({"success", "error", "timeout", "timing_violated"})
     with registry_lock:
