@@ -48,7 +48,7 @@ flowchart TB
 | Where do the tools run? | Client or server | Server, because the tools are licensed only there |
 | What comes back? | Full reports or parsed numbers | Parsed numbers, so no large report leaves the server |
 | How does the client wait? | Open connection or polling | Polling, because Path 2 took 2 to 8 minutes per design |
-| What drives the simulation? | Model data or pseudo-random data | Pseudo-random data from an LFSR, which avoids sending megabytes per job |
+| What drives the simulation? | Model data or pseudo-random data | Pseudo-random data from an LFSR on the server, so no test data is sent per job |
 | How are synthesis options set? | Named profiles or separate flags | Separate flags, which gives more combinations to explore |
 | What is synthesized? | Full chip or the hyperdimensional (HD) core | The HD core, because the parameters change only this part |
 
@@ -84,7 +84,7 @@ The server protocol, all parameters and the formulas are in [docs/reference.md](
 - The fake tools test the flow, not any synthesis result. The recorded results need Synopsys tools, the TSMC 40 nm library and accelerator RTL that is not in this repository.
 - Path 1 was not re-run for this README.
 - Power is Design Compiler's estimate. No power analysis with simulated activity was run.
-- The simulation measures cycles with pseudo-random data. It does not check the computed answers.
+- The simulation measures cycles with pseudo-random data, not trained weights. It does not check the computed answers, and its latency is not the full inference time.
 
 ## Results
 
