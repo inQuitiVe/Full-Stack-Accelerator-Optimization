@@ -307,7 +307,11 @@ def evaluate_path3(
 
     # Build params for server: include run_path3=True flag and top_module scope.
     # No hex_data is sent — the testbench uses LFSR stimuli.
-    params_for_eda = _sanitize_params_for_eda(params, top_module=top_module)
+    # Same synth_mode default as Path 2, so the server simulates the netlist it synthesized.
+    params_with_hw = dict(params)
+    if "synth_mode" not in params_with_hw and hardware_args:
+        params_with_hw["synth_mode"] = hardware_args.get("synth_mode", "slow")
+    params_for_eda = _sanitize_params_for_eda(params_with_hw, top_module=top_module)
 
     try:
         vcs_result = evaluate_remote(
