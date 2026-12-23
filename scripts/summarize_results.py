@@ -8,13 +8,17 @@ from an older version of the code that was 1000 times too large:
 
     latency_us = cycles * clock_ns / 1000
     energy_uj  = dynamic_power_mw * latency_us / 1000      (mW * us = nJ)
+
+About 2,060 of the cycles in every run are fixed waits in the testbench, so cycles,
+latency and energy do not describe the hardware (see docs/reference.md).
 """
 import csv
 import json
 from pathlib import Path
 
 RESULTS = Path(__file__).resolve().parents[1] / "results"
-COLUMNS = ["run", "group", "hd_dim", "inner_dim", "reram_size", "frequency_mhz", "synthesis_flags", "accuracy",
+COLUMNS = ["run", "group", "hd_dim", "inner_dim", "reram_size", "out_channels_1", "kernel_size_1",
+           "out_channels_2", "kernel_size_2", "frequency_mhz", "synthesis_flags", "accuracy",
            "area_um2", "slack_ns", "dynamic_power_mw", "cycles", "latency_us", "energy_uj"]
 OFF = ("false", "none")
 
@@ -35,7 +39,8 @@ def main():
             continue
         seen.add(key)
         latency = r["p3_execution_cycles"] * r["p2_clock_period_ns"] / 1000
-        rows.append([r["dp"], r["group"], p["hd_dim"], p["inner_dim"], p["reram_size"], p["frequency"] // 1_000_000,
+        rows.append([r["dp"], r["group"], p["hd_dim"], p["inner_dim"], p["reram_size"], p["out_channels_1"], p["kernel_size_1"],
+                     p["out_channels_2"], p["kernel_size_2"], p["frequency"] // 1_000_000,
                      flags(p), f"{r['accuracy']:.4f}", f"{r['p2_area_um2']:.0f}", f"{r['p2_timing_slack_ns']:.2f}",
                      f"{r['p2_dynamic_power_mw']:.1f}", r["p3_execution_cycles"], f"{latency:.2f}",
                      f"{r['p2_dynamic_power_mw'] * latency / 1000:.3f}"])

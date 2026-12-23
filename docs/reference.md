@@ -112,7 +112,12 @@ Both formats support 10 classes (MNIST/CIFAR-10). See [hardware_modification_rep
 
 ## Testbench
 
-The testbenches generate pseudo-random stimulus with linear-feedback shift registers (LFSRs). They measure cycles from `ENC_PRELOAD` to the result in the output FIFO.
+The testbenches generate pseudo-random stimulus with linear-feedback shift registers (LFSRs). They count cycles differently:
+
+- `tb_core_timing` counts from `ENC_PRELOAD` to the result in the output FIFO.
+- `tb_hd_top_timing` counts every cycle after reset. This includes 2,060 fixed wait cycles, which give each instruction time to finish.
+
+All recorded runs used `tb_hd_top_timing`. Their cycle counts, and the latency and energy computed from them, do not describe the speed of the hardware.
 
 | Phase | Instruction | Data | Purpose |
 | :--- | :--- | :--- | :--- |
@@ -128,5 +133,20 @@ The testbenches generate pseudo-random stimulus with linear-feedback shift regis
 ## Recorded runs
 
 The 36 runs in `results/dse_merged_p1p2p3.json` came from an earlier version of the experiment lists. The current `run_merged_experiments.py` generates 11 runs.
+
+## Corrections to the report
+
+| Report | Recorded data |
+| :--- | :--- |
+| Latency of 7.99 µs at 300 MHz, 33% lower than at 200 MHz | Most of the 2,398 cycles are fixed waits in the testbench |
+| Rising cycle counts, 2,398 to 2,650, confirm the fidelity of the simulation | Not shown: 2,060 cycles in each run are fixed waits |
+| Energy of about 2,195 µJ | About 2.2 µJ: the values are in nJ, not µJ |
+| Power from simulated activity (abstract) | Design Compiler's estimate, as the report's own limitations section says |
+| Minimum power of 176.5 mW | The lowest of the synthesis-option runs. The lowest of all runs is 27.1 mW, which is unexplained |
+| Table V, experiment 3: 180.0 mW | 190.0 mW |
+| Table VI, inner dimensions 2048 and 4096: 183.1 mW | 170.9 mW |
+| Path 1, 2 and 3 take 30, 360 and 400 s | 645, 235 and 32 s on average |
+
+## Other notes
 
 The other notes in `docs/` were written during development. Where they mention PrimeTime PX or hex files, they describe steps that the current flow does not run.
