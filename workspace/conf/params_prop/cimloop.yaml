@@ -1,112 +1,55 @@
+# Search space of run_exploration.py. `choice` parameters are explored, `fixed` ones are not.
+
+# ── HD core ──────────────────────────────────────────────────────────────────
+# hd_dim also sets the vector length of the software model. The encoder size changes area and cycles
+# of the HD core and the Timeloop cost of the software model; it does not change the hypervector.
 - name: hd_dim
   type: choice
-  values:
-    # - 512
-    # - 1024
-    - 2048
-    - 4096
-    # - 8192
+  values: [1024, 2048, 4096]
   value_type: int
-# - name: hd_dim
-#   type: fixed
-#   value: 2048
-#   value_type: int
-# - name: npe1
-#   type: range
-#   bounds: 
-#     - 8
-#     - 256
-#   value_type: int
-# - name: npe1
-#   type: fixed
-#   value: 128
-#   value_type: int
-# - name: npe2
-#   type: range
-#   bounds: 
-#     - 8
-#     - 256
-#   value_type: int
-# - name: npe2
-#   type: fixed
-#   value: 128
-#   value_type: int
-- name: reram_size
+- name: encoder_x_dim
   type: choice
-  values:
-    # - 64
-    - 128
-    - 256
+  values: [2, 4, 8]
   value_type: int
-# kron parameter removed — Kronecker encoder branch is no longer part of DSE search space.
-# - name: reram_size
-#   type: fixed
-#   value: 64
-#   value_type: int
-# - name: f1
-#   type: choice
-#   values:
-#     - 28
-#     - 56
-#     - 49
-#     # - 11
-#     # - 17
-#     # - 33
-#     # - 51
-#     # - 3
-#     # - 9
-#   value_type: int
-# - name: d1
-#   type: choice
-#   values:
-#     - 32
-#     - 64
-#     - 128
-#   value_type: int
-# - name: kron
-#   type: choice
-#   values:
-#     - true
-#     - false
-#   value_type: bool
-- name: frequency
+- name: encoder_y_dim
+  type: choice
+  values: [8, 16, 32]
+  value_type: int
+# features of the simulated inference; the same input for every hypervector length
+- name: num_features
   type: fixed
-  value: 2e8
+  value: 512
   value_type: int
-# - name: frequency
-#   type: choice
-#   values:
-#     - 1e8
-#     - 2e8
-#     - 3e8
-#     - 4e8
-#     - 5e8
-#     - 6e8
-#     - 7e8
-#     - 8e8
-#     - 9e8
-#     - 1e9
-#   value_type: int
+- name: num_classes
+  type: fixed
+  value: 10
+  value_type: int
+- name: enable_training
+  type: fixed
+  value: 'false'
+  value_type: str
+
+# ── CNN and RRAM: software model only ────────────────────────────────────────
 - name: out_channels_1
   type: choice
-  values:
-    - 4
-    - 8
-    - 16
+  values: [4, 8, 16]
   value_type: int
 - name: kernel_size_1
   type: choice
-  values:
-    - 3
-    - 5
-    - 7
+  values: [3, 5, 7]
   value_type: int
-# - name: stride_1
-#   type: range
-#   bounds:
-#     # - 1
-#     - 2
-#   value_type: int
+- name: out_channels_2
+  type: choice
+  values: [8, 16, 32]
+  value_type: int
+- name: kernel_size_2
+  type: choice
+  values: [3, 5, 7]
+  value_type: int
+- name: reram_size
+  type: choice
+  values: [128, 256]
+  value_type: int
 - name: stride_1
   type: fixed
   value: 2
@@ -119,26 +62,6 @@
   type: fixed
   value: 1
   value_type: int
-- name: out_channels_2
-  type: choice
-  values:
-    - 8
-    - 16
-    - 32
-  value_type: int
-- name: kernel_size_2
-  type: choice
-  values:
-    - 3
-    - 5
-    - 7
-  value_type: int
-# - name: stride_2
-#   type: range
-#   bounds:
-#     - 1
-#     # - 2
-#   value_type: int
 - name: stride_2
   type: fixed
   value: 1
@@ -152,127 +75,68 @@
   value: 1
   value_type: int
 - name: cnn_x_dim_1
-  type: choice
-  values:
-    # - 8
-    - 16
+  type: fixed
+  value: 16
   value_type: int
 - name: cnn_y_dim_1
-  type: choice
-  values:
-    # - 8
-    - 16
+  type: fixed
+  value: 16
   value_type: int
 - name: cnn_x_dim_2
-  type: choice
-  values:
-    - 8
-    # - 16
+  type: fixed
+  value: 8
   value_type: int
 - name: cnn_y_dim_2
-  type: choice
-  values:
-    - 8
-    # - 16
+  type: fixed
+  value: 8
   value_type: int
-- name: encoder_x_dim
-  type: choice
-  values:
-    - 8
-    # - 16
-  value_type: int
-- name: encoder_y_dim
-  type: choice
-  values:
-    - 8
-    # - 16
-  value_type: int
+# Hidden width of the classifier that exists only while the CNN is trained: no hardware counterpart.
 - name: inner_dim
-  type: choice
-  values:
-    - 1024
-    # - 2048
-    # - 4096
+  type: fixed
+  value: 1024
   value_type: int
 
-# ── Synthesis Optimization Parameters (EDA Server) ───────────────────────────
-#
-# Granular flags (each independent) — expands DSE exploration space.
-# See json_to_svh.py _build_synth_strategy_block for TCL mapping.
-#
-- name: syn_map_effort
-  type: choice
-  values: [low, medium, high]
-  value_type: str
-
-- name: syn_opt_effort
-  type: choice
-  values: [low, medium, high]
-  value_type: str
-
-# ── Strategy flags (boolean) ───────────────────────────────────────────────
+# ── Clock and synthesis ──────────────────────────────────────────────────────
+# Not here, because Design Compiler L-2016.03-SP1 gives the same netlist with and without them:
+# syn_map_effort, max_area_ignore_tns, compile_timing_high_effort, compile_area_high_effort,
+# enable_leakage_optimization, enable_dynamic_optimization.
+- name: frequency
+  type: fixed
+  value: 200000000
+  value_type: int
 - name: enable_clock_gating
   type: choice
   values: ['false', 'true']
   value_type: str
-
-- name: max_area_ignore_tns
-  type: choice
-  values: ['false', 'true']
-  value_type: str
-
 - name: enable_retime
   type: choice
   values: ['false', 'true']
   value_type: str
-
-- name: compile_timing_high_effort
-  type: choice
-  values: ['false', 'true']
-  value_type: str
-
-- name: compile_area_high_effort
-  type: choice
-  values: ['false', 'true']
-  value_type: str
-
 - name: compile_ultra_gate_clock
   type: choice
   values: ['false', 'true']
   value_type: str
-
 - name: compile_exact_map
   type: choice
   values: ['false', 'true']
   value_type: str
-
 - name: compile_no_autoungroup
   type: choice
   values: ['false', 'true']
   value_type: str
-
 - name: compile_clock_gating_through_hierarchy
   type: choice
   values: ['false', 'true']
   value_type: str
-
-- name: enable_leakage_optimization
-  type: choice
-  values: ['false', 'true']
-  value_type: str
-
-- name: enable_dynamic_optimization
-  type: choice
-  values: ['false', 'true']
-  value_type: str
-
 - name: enable_enhanced_resource_sharing
   type: choice
   values: ['false', 'true']
   value_type: str
-
-# dp_smartgen_strategy: none | timing | area
 - name: dp_smartgen_strategy
   type: choice
   values: [none, timing, area]
+  value_type: str
+- name: syn_opt_effort
+  type: choice
+  values: [low, medium, high]
   value_type: str

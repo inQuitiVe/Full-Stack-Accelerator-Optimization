@@ -34,7 +34,21 @@ simv
 simv.daidir/
 csrc/
 
-# ── Hex data dumps (generated at runtime by path1_software.dump_hex_data) ─────
+# ── Hardware: never in this repository ────────────────────────────────────────
+# The RTL, testbenches, netlists, constraints and libraries stay on the EDA server
+# (docs/hardware_interface.md). The server looks for them in fsl-hd/ by default.
+/fsl-hd/
+*.v
+*.sv
+*.vh
+*.svh
+*.sdc
+*.sdf
+*.lib
+*.db
+*.ddc
+*.lef
+*.gds
 *.hex
 
 # ── OS / editor ───────────────────────────────────────────────────────────────

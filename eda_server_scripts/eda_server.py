@@ -1,49 +1,67 @@
 """
-EDA Socket Server — Deploy on the licensed EDA host machine.
+EDA job server — runs next to the licensed tools.
 
-Server deployment layout assumed:
-  ~/workspace/
-    ├── fsl-hd/                ← existing hardware project (RTL, libs, reports)
-    └── full-stack-opt/        ← THIS script lives here
-        ├── eda_server.py
-        ├── json_to_svh.py
-        ├── parsers/
-        ├── dc/                ← TCL templates (synth_template.tcl / synth_template_fast.tcl)
-        └── Makefile           ← invokes EDA tools with CWD = fsl-hd/
+The server code is this folder. The hardware project (RTL, testbench, libraries) is a
+separate folder that never leaves the machine: $FSO_HW_DIR, by default fsl-hd/ next to
+this one. docs/hardware_interface.md says what it must contain.
 
 Responsibilities:
-  - Listen for incoming JSON task payloads from the Client (Docker).
-  - Enqueue tasks and execute them serially (one DC license).
-  - Run json_to_svh.py → make synth → parse_dc.py entirely on-server.
-  - Return a compact JSON result dict; never transfer .rpt or .fsdb files.
-  - Support a Polling protocol so Client does not need a long-lived TCP connection.
-  - (Path 3) Run VCS gate-level simulation using LFSR-based testbench when
-    run_path3=True is set in the payload.  No hex data transfer is required;
-    the testbench (tb_core_timing.sv or tb_hd_top_timing.sv) auto-generates LFSR stimuli.
-    Testbench selection is controlled by top_module inside params.
+  - Listen for JSON jobs from the client and run them one after another (one license).
+  - Run json_to_svh.py → make synth → parse_dc.py, and for Path 3 also
+    make sim → parse_vcs.py, entirely on this machine.
+  - Return numbers and their provenance; never a report, netlist or RTL file.
+  - Let the client poll, so no connection stays open during a synthesis.
 
-Protocol (all messages newline-delimited JSON):
-  Submit (Path 2): {"action": "submit", "job_id": <int>, "params": {...}}
-  Submit (Path 3): {"action": "submit", "job_id": <int>, "params": {...}, "run_path3": true}
-  Poll:            {"action": "status",  "job_id": <int>}
-  Reply (success): {"job_id": <int>, "status": "success", "metrics": {...}}
-  Reply (failure): {"job_id": <int>, "status": "error"|"timeout"|"timing_violated",
-                    "reason": "..."}
+Protocol (newline-delimited JSON):
+  Submit: {"action": "submit", "params": {...}, "run_path3": false|true}
+          -> {"job_id": <int>, "status": "accepted"}   the server chooses the id
+  Poll:   {"action": "status", "job_id": <int>}
+          -> {"job_id": <int>, "status": "queued"|"running"}
+          -> {"job_id": <int>, "status": "success", "metrics": {...}, "provenance": {...}}
+          -> {"job_id": <int>, "status": "error"|"timeout"|"timing_violated",
+              "reason": "...", "metrics": {...}, "provenance": {...}}
+
+A Path 2 job synthesizes. A Path 3 job simulates the netlist of the same parameters: it
+reuses the netlist when the last synthesis was this design and synthesizes it otherwise,
+so jobs of several clients may be interleaved.
+
+A job succeeds only if the run behind its numbers checks out:
+  - json_to_svh.py accepted the parameters (it refuses what the core cannot be built with);
+  - the Design Compiler log of this job has no `Error:` line and no unresolved
+    reference outside the black boxes the hardware project allows (Design Compiler
+    keeps running after a link error and still writes reports);
+  - the report files hold no `Error:` line, and the clock period in the timing
+    report is the one this job set;
+  - in Path 3, the testbench checked its result and printed TB_RESULT: PASS.
+`metrics` are numbers with the unit in the key name. `provenance` says what produced
+them: hashes of the generated header and TCL, an identity of the hardware project (hashes
+only; file names and contents stay on this machine), tool versions, the counts of
+the synthesis log, the summary of the synthesis script (`synth_summary`: corner, hold
+violations, unconstrained endpoints, ...), timestamps.
+A failed Path 3 job says what the testbench reported and still returns the synthesis metrics.
+
+This file must stay Python 3.6 compatible.
 """
 
+import collections
+import hashlib
 import json
 import logging
 import os
 import queue
+import re
+import signal
 import socket
 import subprocess
+import sys
 import threading
 import time
-import uuid
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
-from parsers.parse_dc import parse_dc_reports
+import json_to_svh
+from parsers.parse_dc import parse_dc_log, parse_dc_reports
+from parsers.parse_vcs import failure_reason, parse_vcs_reports
 
 logging.basicConfig(
     level=logging.INFO,
@@ -57,81 +75,163 @@ logger = logging.getLogger("eda_server")
 HOST = os.environ.get("EDA_BIND", "127.0.0.1")
 PORT = int(os.environ.get("EDA_PORT", "5000"))
 
-# These two values end up on a make command line, so only known words are accepted.
-VALID_SYNTH_MODES = frozenset({"slow", "fast"})
-VALID_TOP_MODULES = frozenset({"core", "hd_top"})
-SYNTH_TIMEOUT_SECONDS = 1800          # 30-minute hard timeout for DC synthesis
+# Limit for one tool run (one synthesis, or one simulation with its power report).
+TOOL_TIMEOUT_SECONDS = int(os.environ.get("EDA_TOOL_TIMEOUT", "7200"))
+# A client that connects and sends nothing is dropped after this time.
+CONNECTION_TIMEOUT_SECONDS = 30
+# Finished jobs whose results are kept for polling; the oldest are dropped first.
+MAX_FINISHED_JOBS = 1000
 
-# This server script lives in full-stack-opt/; hardware project is the sibling fsl-hd/.
-# Resolve to absolute paths so report lookup works regardless of process cwd.
-WORK_DIR    = Path(__file__).resolve().parent   # ~/workspace/full-stack-opt/
-FSL_HD_DIR  = (WORK_DIR.parent / "fsl-hd").resolve()  # ~/workspace/fsl-hd/
-MAKEFILE_DIR = WORK_DIR                        # Makefile lives in full-stack-opt/
-REPORTS_DIR = (FSL_HD_DIR / "reports").resolve()  # DC/VCS reports written to fsl-hd/reports/
+WORK_DIR    = Path(__file__).resolve().parent
+HW_DIR      = json_to_svh.HW_DIR
+REPORTS_DIR = HW_DIR / "reports"
+
+# The Makefile saves the Design Compiler output here (`... | tee reports/dc_dse_run.log`).
+DC_LOG_NAME = "dc_dse_run.log"
+# Files of the synthesis script: the status (first line "STATUS=OK" or "STATUS=FAILED ..."),
+# a key=value summary (corner, hold violations, unconstrained endpoints, ...) and the link check.
+SYNTH_STATUS_NAME = "synth_status.txt"
+SYNTH_SUMMARY_NAME = "synth_summary.txt"
+LINK_CHECK_NAME = "link_check.rpt"
+VCS_SIM_LOG_NAME = "vcs_simulation.log"
+VCS_COMPILE_LOG_NAME = "vcs_compile.log"
+
+# Version of the reply format. 2: replies carry `provenance` and the synthesis-log counts.
+# 3: the server chooses the job id; `rtl_config_class` is "reference" or "variant".
+SCHEMA_VERSION = 3
+# A simulation clock (printed with one decimal) may differ from the synthesis clock by rounding.
+SIM_PERIOD_TOLERANCE_NS = 0.06
 
 # ── Job Registry & Queue ──────────────────────────────────────────────────────
 task_queue: queue.Queue = queue.Queue()
-job_registry: Dict[int, Dict[str, Any]] = {}
+job_registry: "collections.OrderedDict[int, Dict[str, Any]]" = collections.OrderedDict()
 registry_lock = threading.Lock()
+_last_job_id = 0
+FINAL_STATUSES = frozenset({"success", "error", "timeout", "timing_violated"})
 
-# Parameters of the design whose netlist and reports are in REPORTS_DIR (worker thread only).
-_synthesized_params: Optional[Dict[str, Any]] = None
+# The design whose netlist and reports are in REPORTS_DIR (worker thread only):
+# {"params": ..., "job_id": ..., "clock_period_ns": ..., "provenance": ..., "log": ...}.
+# None until a synthesis has passed every check.
+_synthesized: Optional[Dict[str, Any]] = None
 
-# ── Params Logging Categories ──────────────────────────────────────────────────
-PARAMS_HARDWARE = frozenset({
-    "hd_dim", "reram_size", "inner_dim", "frequency",
-    "encoder_x_dim", "encoder_y_dim",
-    "cnn_x_dim_1", "cnn_y_dim_1", "cnn_x_dim_2", "cnn_y_dim_2",
-    "out_channels_1", "out_channels_2",
-})
-PARAMS_SOFTWARE = frozenset({
-    "kernel_size_1", "kernel_size_2",
-    "stride_1", "stride_2", "padding_1", "padding_2", "dilation_1", "dilation_2",
-})
-PARAMS_SYNTH_FLOW = frozenset({
-    "synth_mode", "top_module",
-    "syn_map_effort", "syn_opt_effort",
-    "enable_clock_gating", "max_area_ignore_tns", "enable_retime",
-    "compile_timing_high_effort", "compile_area_high_effort", "compile_ultra_gate_clock",
-    "compile_exact_map", "compile_no_autoungroup", "compile_clock_gating_through_hierarchy",
-    "enable_leakage_optimization", "enable_dynamic_optimization", "enable_enhanced_resource_sharing",
-    "dp_smartgen_strategy",
-})
 
+class JobError(RuntimeError):
+    """A job that must not report results. `metrics` holds what is still worth returning."""
+
+    def __init__(self, reason: str, metrics: Optional[Dict[str, Any]] = None) -> None:
+        RuntimeError.__init__(self, reason)
+        self.metrics = metrics
+
+
+# ── Provenance helpers ────────────────────────────────────────────────────────
+
+def _utc(timestamp: float) -> str:
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(timestamp))
+
+
+def _sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with open(str(path), "rb") as handle:
+        for chunk in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _tree_identity(directory: Path, skip: frozenset = frozenset()) -> Dict[str, Any]:
+    """Number of files under `directory` and one SHA-256 over their relative paths and contents."""
+    if not directory.is_dir():
+        return {"file_count": 0, "sha256": None}
+    lines = []
+    for path in sorted(p for p in directory.rglob("*") if p.is_file() and p.name not in skip):
+        lines.append("%s\t%s" % (path.relative_to(directory).as_posix(), _sha256_file(path)))
+    return {"file_count": len(lines), "sha256": hashlib.sha256("\n".join(lines).encode("utf-8")).hexdigest()}
+
+
+def hardware_identity(hw_dir: Path) -> Dict[str, Any]:
+    """
+    Identity of the hardware project behind a run, computed here on the server.
+
+    Only counts and digests leave this function: the RTL is unpublished, so neither
+    file names nor contents are returned. Two runs used the same RTL exactly when
+    `rtl_hdl_sha256` and `rtl_include_sha256` are equal, and the same testbench when
+    `testbench_sha256` is. The two generated headers are left out (they have their own hashes).
+    """
+    generated = frozenset({"config_macros.svh", "tb_macros.svh"})
+    hdl = _tree_identity(hw_dir / "verilog" / "hdl")
+    include = _tree_identity(hw_dir / "verilog" / "include", skip=generated)
+    testbench = _tree_identity(hw_dir / "verilog" / "tb", skip=generated)
+    config = [hw_dir / "flow_config.tcl", hw_dir / "flow_config.mk"]
+    return {
+        "rtl_hdl_file_count": hdl["file_count"],
+        "rtl_hdl_sha256": hdl["sha256"],
+        "rtl_include_file_count": include["file_count"],
+        "rtl_include_sha256": include["sha256"],
+        "testbench_sha256": testbench["sha256"],
+        "flow_config_sha256": hashlib.sha256("\n".join(
+            _sha256_file(path) for path in config if path.is_file()).encode("utf-8")).hexdigest(),
+        "rtl_identity_method": "sha256 over sorted lines 'relative path<TAB>sha256(file)'",
+    }
+
+
+def _git_state(directory: Path) -> Dict[str, Any]:
+    """Commit of the checkout that holds the server scripts, or the reason there is none."""
+    try:
+        # A copy that merely sits inside some other repository is not a checkout of this project.
+        tracked = subprocess.run(["git", "-C", str(directory), "ls-files", "--error-unmatch", "eda_server.py"],
+                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=20)
+        if tracked.returncode != 0:
+            return {"server_git_commit": None, "server_git_reason": "the server scripts are not in a git checkout"}
+        head = subprocess.run(["git", "-C", str(directory), "rev-parse", "HEAD"],
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=20)
+        dirty = subprocess.run(["git", "-C", str(directory), "status", "--porcelain", "--", "."],
+                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=20)
+        if head.returncode != 0:
+            return {"server_git_commit": None, "server_git_reason": head.stderr.strip()[:200]}
+        return {"server_git_commit": head.stdout.strip(), "server_git_dirty": bool(dirty.stdout.strip())}
+    except (OSError, subprocess.SubprocessError) as exc:
+        return {"server_git_commit": None, "server_git_reason": "git not available: %s" % exc}
+
+
+def _scripts_identity() -> str:
+    """One SHA-256 over the flow code on this server (scripts, parsers, Makefile, TCL templates)."""
+    files = sorted(WORK_DIR.glob("*.py")) + [WORK_DIR / "Makefile"] + sorted((WORK_DIR / "parsers").glob("*.py"))
+    files += sorted(path for path in (WORK_DIR / "dc").glob("*.tcl") if path != json_to_svh.TCL_OUTPUT)
+    lines = ["%s\t%s" % (path.relative_to(WORK_DIR).as_posix(), _sha256_file(path)) for path in files if path.is_file()]
+    return hashlib.sha256("\n".join(lines).encode("utf-8")).hexdigest()
+
+
+_static_provenance: Optional[Dict[str, Any]] = None
+
+
+def _server_provenance() -> Dict[str, Any]:
+    """What does not change while the server runs (computed once)."""
+    global _static_provenance
+    if _static_provenance is None:
+        static = {"schema_version": SCHEMA_VERSION, "server_scripts_sha256": _scripts_identity()}
+        static.update(_git_state(WORK_DIR))
+        _static_provenance = static
+    return dict(_static_provenance)
+
+
+def _vcs_version(reports_dir: Path) -> Optional[str]:
+    log = reports_dir / VCS_COMPILE_LOG_NAME
+    if not log.is_file():
+        return None
+    match = re.search(r"Version\s+(\S+)\s+--", log.read_text(encoding="utf-8", errors="replace"))
+    return match.group(1) if match else None
+
+
+# ── Log helpers ───────────────────────────────────────────────────────────────
 
 def _format_params_for_log(params: Dict[str, Any]) -> str:
-    """Format params into categorized multi-line log for readability."""
-    hw = {k: v for k, v in params.items() if k in PARAMS_HARDWARE}
-    sw = {k: v for k, v in params.items() if k in PARAMS_SOFTWARE}
-    flow = {k: v for k, v in params.items() if k in PARAMS_SYNTH_FLOW}
-    other = {k: v for k, v in params.items()
-             if k not in PARAMS_HARDWARE and k not in PARAMS_SOFTWARE and k not in PARAMS_SYNTH_FLOW}
-
-    def _fmt_section(title: str, items: dict) -> str:
-        if not items:
-            return ""
-        pairs = [f"{k}={v}" for k, v in sorted(items.items())]
-        # Wrap at ~100 chars, join with ", " for readability
-        lines, buf = [], []
-        for p in pairs:
-            if buf and sum(len(x) for x in buf) + len(buf) * 2 + len(p) > 100:
-                lines.append("    " + ", ".join(buf))
-                buf = []
-            buf.append(p)
-        if buf:
-            lines.append("    " + ", ".join(buf))
-        return f"  {title}\n" + "\n".join(lines)
-
-    parts = []
-    if hw:
-        parts.append(_fmt_section("Hardware:", hw))
-    if sw:
-        parts.append(_fmt_section("Software:", sw))
-    if flow:
-        parts.append(_fmt_section("Synth/Flow:", flow))
-    if other:
-        parts.append(_fmt_section("Other:", other))
-    return "\n".join(p for p in parts if p) or "(empty)"
+    """One line per kind of parameter: what sets the hardware, what sets the flow, the rest."""
+    kinds = (("hardware", json_to_svh.RTL_PARAMS), ("flow", json_to_svh.FLOW_PARAMS))
+    lines = []
+    for title, names in kinds:
+        lines.append("  %s: %s" % (title, ", ".join("%s=%s" % (k, params[k]) for k in names if k in params)))
+    known = set(json_to_svh.RTL_PARAMS) | set(json_to_svh.FLOW_PARAMS)
+    lines.append("  software model only: %s" % ", ".join("%s=%s" % (k, params[k]) for k in sorted(params) if k not in known))
+    return "\n".join(lines)
 
 
 def _format_metrics_for_log(metrics: Dict[str, Any]) -> str:
@@ -147,141 +247,278 @@ def _format_metrics_for_log(metrics: Dict[str, Any]) -> str:
     return "\n".join(lines) if lines else "    (empty)"
 
 
-def _run_synthesis(job_id: int, params: Dict[str, Any], run_path3: bool = False) -> None:
+_tool = None  # type: Optional[subprocess.Popen]    # the make target that runs now
+
+
+def _stop_tool(process):
+    # type: (subprocess.Popen) -> None
+    """Stop a make target and everything it started: SIGTERM, and SIGKILL after 10 s."""
+    for sig, grace in ((signal.SIGTERM, 10), (signal.SIGKILL, None)):
+        try:
+            os.killpg(process.pid, sig)
+        except OSError:          # the group is gone
+            return
+        try:
+            process.communicate(timeout=grace)
+            return
+        except subprocess.TimeoutExpired:
+            continue
+
+
+def _run_tool(command, what):
+    # type: (list, str) -> None
     """
-    Called from the worker thread: translate params, run DC synthesis, parse results.
-    When run_path3=True, also runs VCS gate-level simulation (PtPX power analysis disabled).
+    Run one make target; a non-zero exit is a JobError with the end of the tool output.
 
-    Path 3 uses LFSR-based testbenches (tb_core_timing.sv or tb_hd_top_timing.sv)
-    selected by top_module in params. No hex data transfer is required.
-
-    IMPORTANT:
-      - For Path 2 (run_path3=False), we always run DC synthesis (+parse DC reports).
-      - For Path 3 (run_path3=True), we **reuse** the most recent DC artifacts for
-        this design point and only run VCS + PtPX (no second DC call), while still
-        re-parsing DC reports for timing/area consistency.
-
-    Because the server processes jobs serially (single worker thread) and Path 3
-    jobs are submitted after their corresponding Path 2 jobs, the DC reports and
-    netlist normally belong to the same design. A Path 3 job whose parameters
-    differ from the last synthesized design is rejected.
+    The target runs in its own process group, and the whole group is stopped on a timeout
+    and when the server stops: killing only `make` would leave the synthesis running,
+    holding the license and writing into the reports of the next job.
     """
-    global _synthesized_params
-    _set_status(job_id, "running")
-    synth_mode = str(params.get("synth_mode", "slow")).strip().lower()
-    top_module = str(params.get("top_module", "core")).strip().lower()
+    global _tool
+    _tool = process = subprocess.Popen(command, cwd=str(WORK_DIR), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                               universal_newlines=True, errors="replace", start_new_session=True)
+    try:
+        out, err = process.communicate(timeout=TOOL_TIMEOUT_SECONDS)
+    except subprocess.TimeoutExpired:
+        _stop_tool(process)
+        raise
+    finally:
+        _tool = None
+    if process.returncode != 0:
+        raise JobError("%s failed (exit %s):\n%s" % (what, process.returncode, (err or out or "")[-2000:]))
 
-    phase_label = "Path 3 (VCS+PtPX only, reuse DC)" if run_path3 else "Path 2 (synth only)"
-    logger.info("[Job %d] Starting %s  [synth_mode=%s, top_module=%s]",
-                job_id, phase_label, synth_mode, top_module)
-    for line in _format_params_for_log(params).splitlines():
-        if line.strip():
-            logger.info("[Job %d] %s", job_id, line.rstrip())
+
+def _translate(params: Dict[str, Any]) -> Dict[str, Any]:
+    """Run json_to_svh.py and return what it reports about the generated files."""
+    result = subprocess.run(
+        [sys.executable or "python3", str(WORK_DIR / "json_to_svh.py")],
+        input=json.dumps(params),
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        universal_newlines=True,
+        timeout=60,
+    )
+    if result.returncode != 0:
+        err = (result.stderr or result.stdout or "").strip()
+        raise JobError("json_to_svh.py failed: " + err)
+    for line in result.stdout.splitlines():
+        if line.startswith(json_to_svh.INFO_PREFIX):
+            return json.loads(line[len(json_to_svh.INFO_PREFIX):])
+    raise JobError("json_to_svh.py did not report what it generated.")
+
+
+def _fresh(path: Path, started: float) -> bool:
+    """True if `path` was written by the job that started at `started` (2 s of clock slack)."""
+    return path.is_file() and path.stat().st_mtime >= started - 2.0
+
+
+def _allowed_black_boxes(started: float) -> List[str]:
+    """References the hardware project lets stay unresolved, as the synthesis script reports them."""
+    path = REPORTS_DIR / LINK_CHECK_NAME
+    if not _fresh(path, started):
+        return []
+    match = re.search(r"^allowed_black_boxes=(.*)$", path.read_text(encoding="utf-8", errors="replace"), re.MULTILINE)
+    return [name for name in match.group(1).split(",") if name] if match else []
+
+
+def _check_synthesis_log(started: float) -> Dict[str, Any]:
+    """
+    Read the Design Compiler log of this job. Returns the counts; raises JobError when
+    the log is missing, older than the job, or shows a run that cannot be trusted.
+    """
+    log_path = REPORTS_DIR / DC_LOG_NAME
+    if not _fresh(log_path, started):
+        raise JobError("Synthesis log %s of this job not found: the netlist cannot be verified." % DC_LOG_NAME)
+    log = parse_dc_log(log_path.read_text(encoding="utf-8", errors="replace"), _allowed_black_boxes(started))
+    counts = {"synth_log_error_count": log["synth_log_error_count"],
+              "synth_log_warning_count": log["synth_log_warning_count"]}
+    if not log["synth_log_ok"]:
+        raise JobError("Synthesis log check failed: " + log["synth_log_reason"], metrics=counts)
+    status_path = REPORTS_DIR / SYNTH_STATUS_NAME
+    lines = status_path.read_text(encoding="utf-8", errors="replace").splitlines() if _fresh(status_path, started) else []
+    first = lines[0].strip() if lines else "no status"
+    if not first.startswith("STATUS=OK"):
+        raise JobError("Synthesis script reported %r in %s." % (first, SYNTH_STATUS_NAME), metrics=counts)
+    return log
+
+
+_PRIVATE_SUMMARY_KEYS = ("critical_path_start", "critical_path_end", "target_library")
+
+
+def _read_synth_summary(started: float) -> Optional[Dict[str, str]]:
+    """
+    The key=value summary that the synthesis script of this job wrote, or None.
+
+    What names the hardware is left out: the end points of the critical path, the cell
+    library, and every value with a "/" (instance names, paths of this machine).
+    """
+    path = REPORTS_DIR / SYNTH_SUMMARY_NAME
+    if not _fresh(path, started):
+        return None
+    summary = {}  # type: Dict[str, str]
+    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+        key, separator, value = line.partition("=")
+        key = key.strip()
+        if separator and key and "/" not in value and key not in _PRIVATE_SUMMARY_KEYS:
+            summary[key] = value.strip()
+    return summary
+
+
+def _simulation_failure(started: float) -> str:
+    """What the testbench of this job reported, as a sentence for the failure reason ("" if nothing)."""
+    log_path = REPORTS_DIR / VCS_SIM_LOG_NAME
+    if not _fresh(log_path, started):
+        return ""
+    reason = failure_reason(log_path.read_text(encoding="utf-8", errors="replace"))
+    return "The testbench reported: %s" % reason if reason else ""
+
+
+def _merge_simulation(metrics: Dict[str, Any], vcs_metrics: Dict[str, Any]) -> Dict[str, Any]:
+    """
+    Add the simulation metrics to the synthesis metrics without overwriting any.
+
+    A simulation key that a synthesis key already uses is stored as `sim_<key>` (and
+    left out when it is None): `{**synthesis, **simulation}` replaced the synthesis
+    clock period with None whenever the simulation log had no clock line.
+    """
+    combined = dict(metrics)
+    for key, value in vcs_metrics.items():
+        if key not in metrics:
+            combined[key] = value
+        elif value is not None:
+            combined["sim_" + key] = value
+    return combined
+
+
+def _synthesize(job_id: int, params: Dict[str, Any], provenance: Dict[str, Any]) -> None:
+    """Translate the parameters and synthesize them. Sets `_synthesized` when the run can be trusted."""
+    global _synthesized
+    _synthesized = None
+    missing = [name for name in ("flow_config.tcl", "flow_config.mk") if not (HW_DIR / name).is_file()]
+    if missing:
+        raise JobError("no hardware project at %s (%s missing): set FSO_HW_DIR, see docs/hardware_interface.md"
+                       % (HW_DIR, ", ".join(missing)))
+    info = _translate(params)
+    for key in ("header_sha256", "tcl_sha256", "tb_macros_sha256", "tcl_template_sha256", "rtl_config_class", "features_per_segment",
+                "macros", "params_without_rtl_effect", "params_not_applied", "clock_period_ns"):
+        provenance[key] = info[key]
+    provenance.update(hardware_identity(HW_DIR))
+    logger.info("[Job %d] Translation complete (%s configuration).", job_id, info["rtl_config_class"])
+
+    started = time.time()
+    try:
+        _run_tool(["make", "synth", "SYNTH_MODE=" + info["synth_mode"], "TOP_MODULE=" + info["top_module"]], "make synth")
+    except JobError as exc:
+        # Say what the log shows, if the tool got far enough to write one.
+        try:
+            _check_synthesis_log(started)
+        except JobError as log_exc:
+            if log_exc.metrics:
+                raise JobError("%s\n%s" % (exc, log_exc), metrics=log_exc.metrics)
+        raise
+    provenance["synth_elapsed_s"] = round(time.time() - started, 2)
+
+    # Design Compiler exits 0 after link errors: read its log before its reports.
+    log = _check_synthesis_log(started)
+    for key in ("synth_log_error_count", "synth_log_warning_count", "synth_log_errors_by_code",
+                "synth_log_warnings_by_code", "synth_log_unresolved_references"):
+        provenance[key] = log[key]
+    provenance["synth_summary"] = _read_synth_summary(started)
+    netlist = REPORTS_DIR / "synth_netlist.v"
+    provenance["netlist_sha256"] = _sha256_file(netlist) if netlist.is_file() else None
+    provenance["synth_job_id"] = job_id
+    logger.info("[Job %d] Synthesis complete (log: %d errors, %d warnings).", job_id,
+                log["synth_log_error_count"], log["synth_log_warning_count"])
+
+    log_counts = {"synth_log_error_count": log["synth_log_error_count"],
+                  "synth_log_warning_count": log["synth_log_warning_count"]}
+    try:
+        metrics = parse_dc_reports(str(REPORTS_DIR), constrained_period_ns=info["clock_period_ns"])
+    except (ValueError, FileNotFoundError) as exc:
+        raise JobError(str(exc), metrics=log_counts)
+    provenance["tool_versions"]["dc_shell"] = log["dc_version"] or metrics.get("dc_version")
+    if metrics["report_error_count"]:
+        raise JobError(
+            "Design Compiler printed %d Error line(s) into the report files %s: the reports describe "
+            "a design that did not link." % (metrics["report_error_count"], metrics["report_errors_by_code"]),
+            metrics=log_counts)
+    metrics.update(log_counts)
+    metrics["rtl_config_class"] = info["rtl_config_class"]
+    logger.info("[Job %d] Synthesis metrics:\n%s", job_id, _format_metrics_for_log(metrics))
+    _synthesized = {"params": dict(params), "job_id": job_id, "metrics": metrics,
+                    "synth_mode": info["synth_mode"], "top_module": info["top_module"],
+                    "provenance": dict(provenance, tool_versions=dict(provenance["tool_versions"]))}
+
+
+def _simulate(job_id: int, design: Dict[str, Any], provenance: Dict[str, Any]) -> Dict[str, Any]:
+    """Gate-level simulation of the synthesized design; synthesis and simulation metrics together."""
+    metrics = design["metrics"]
+    netlist = REPORTS_DIR / "synth_netlist.v"
+    if not netlist.is_file() or _sha256_file(netlist) != design["provenance"]["netlist_sha256"]:
+        raise JobError("the netlist on disk is not the one job %d synthesized" % design["job_id"], metrics=metrics)
+    logger.info("[Job %d] Starting gate-level simulation (top_module=%s).", job_id, design["top_module"])
+    started = time.time()
+    try:
+        _run_tool(["make", "sim", "SYNTH_MODE=" + design["synth_mode"], "TOP_MODULE=" + design["top_module"]], "make sim")
+    except JobError as exc:
+        # make only says "Error 1": add what the testbench reported, and keep the synthesis result.
+        raise JobError(("%s\n%s" % (exc, _simulation_failure(started))).rstrip(), metrics=metrics)
+    finally:
+        provenance["sim_elapsed_s"] = round(time.time() - started, 2)
+    provenance["tool_versions"]["vcs"] = _vcs_version(REPORTS_DIR)
 
     try:
-        if not run_path3:
-            # ── Path 2: fresh DC synthesis ──────────────────────────────────────
-            _synthesized_params = None
-            # Step 1: Translate JSON params → config_macros.svh + synth_dse.tcl
-            json_to_svh_script = WORK_DIR / "json_to_svh.py"
-            translate_result = subprocess.run(
-                ["python3", str(json_to_svh_script)],
-                input=json.dumps(params),
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                universal_newlines=True,
-                timeout=60,
-            )
-            if translate_result.returncode != 0:
-                err = (translate_result.stderr or translate_result.stdout or "").strip()
-                raise RuntimeError("json_to_svh.py failed: " + err)
-            logger.info(f"[Job {job_id}] Translation complete.")
-
-            # Step 2: Run Design Compiler synthesis
-            # Pass SYNTH_MODE and TOP_MODULE to the Makefile for correct TCL selection
-            synth_result = subprocess.run(
-                ["make", "synth",
-                 "SYNTH_MODE=" + synth_mode,
-                 "TOP_MODULE=" + top_module],
-                cwd=str(MAKEFILE_DIR),
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                universal_newlines=True,
-                timeout=SYNTH_TIMEOUT_SECONDS,
-            )
-            if synth_result.returncode != 0:
-                err_out = (synth_result.stderr or synth_result.stdout or "")[-2000:]
-                raise RuntimeError(
-                    "make synth failed (exit %s):\n%s" % (synth_result.returncode, err_out)
-                )
-            _synthesized_params = dict(params)
-            logger.info(f"[Job {job_id}] Synthesis complete.")
-        else:
-            # ── Path 3: reuse existing DC artifacts ────────────────────────────
-            if params != _synthesized_params:
-                raise RuntimeError("Path 3 needs the netlist of this design: run Path 2 with the same params first.")
-            logger.info("[Job %d] Path 3: reusing existing DC netlist/reports.", job_id)
-            logger.info("[Job %d]   (skipping make synth)", job_id)
-
-        # Step 3: Parse DC report files (both Path 2 and Path 3 need these metrics)
-        metrics = parse_dc_reports(str(REPORTS_DIR))
-        logger.info("[Job %d] Parsed DC metrics:", job_id)
-        for line in _format_metrics_for_log(metrics).splitlines():
-            logger.info("[Job %d] %s", job_id, line.strip())
-
-        # Step 4: Gate 2 — check timing
-        if metrics.get("timing_slack_ns", 0.0) < 0.0:
-            _set_status(job_id, "timing_violated", metrics=metrics)
-            logger.warning(f"[Job {job_id}] Timing VIOLATED (slack={metrics['timing_slack_ns']:.3f} ns).")
-            return  # do not proceed to simulation if timing is violated
-
-        if not run_path3:
-            # Path 2 only: synthesis metrics are the final result
-            _set_status(job_id, "success", metrics=metrics)
-            logger.info(f"[Job {job_id}] Path 2 success.")
-            return
-
-        # ── Path 3: Gate-Level Simulation (LFSR testbench, no hex transfer) ─────
-        # The Makefile selects the correct TB based on TOP_MODULE:
-        #   top_module=core    → tb_core_timing.sv  (full wrapper, off-chip FIFO protocol)
-        #   top_module=hd_top  → tb_hd_top_timing.sv (HD core only, direct interface)
-        logger.info("[Job %d] Starting gate-level simulation (VCS).", job_id)
-        logger.info("[Job %d]   top_module=%s", job_id, top_module)
-        sim_result = subprocess.run(
-            ["make", "sim",
-             "SYNTH_MODE=" + synth_mode,
-             "TOP_MODULE=" + top_module],
-            cwd=str(MAKEFILE_DIR),
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            universal_newlines=True,
-            timeout=SYNTH_TIMEOUT_SECONDS,
-        )
-        if sim_result.returncode != 0:
-            err_out = (sim_result.stderr or sim_result.stdout or "")[-2000:]
-            raise RuntimeError(
-                "make sim failed (exit %s):\n%s" % (sim_result.returncode, err_out)
-            )
-        logger.info(f"[Job {job_id}] VCS simulation complete.")
-
-        # Step 5 (power analysis disabled): parse VCS simulation log only
-        from parsers.parse_vcs import parse_vcs_reports
         vcs_metrics = parse_vcs_reports(str(REPORTS_DIR))
-        logger.info("[Job %d] Parsed VCS metrics:", job_id)
-        for line in _format_metrics_for_log(vcs_metrics).splitlines():
-            logger.info("[Job %d] %s", job_id, line.strip())
+    except (ValueError, FileNotFoundError) as exc:
+        raise JobError("Simulation log check failed: %s" % exc, metrics=metrics)
+    combined = _merge_simulation(metrics, vcs_metrics)
+    sim_period = combined.get("sim_clock_period_ns")
+    if sim_period is not None and abs(float(sim_period) - metrics["clock_period_ns"]) > SIM_PERIOD_TOLERANCE_NS:
+        raise JobError(
+            "The simulation ran with a %.3f ns clock, the synthesis with %.3f ns: the testbench header "
+            "belongs to another job." % (float(sim_period), metrics["clock_period_ns"]), metrics=metrics)
+    logger.info("[Job %d] Simulation metrics:\n%s", job_id, _format_metrics_for_log(vcs_metrics))
+    return combined
 
-        # Merge: Path 3 upgrades power + adds cycle count; keeps DC area (unchanged by sim)
-        combined_metrics = {**metrics, **vcs_metrics}
-        _set_status(job_id, "success", metrics=combined_metrics)
-        logger.info(f"[Job {job_id}] Path 3 success.")
 
+def _run_job(job_id: int, params: Dict[str, Any], run_path3: bool) -> None:
+    """One job on the worker thread: synthesis (Path 2), and its simulation (Path 3) if asked for."""
+    started = time.time()
+    _set_status(job_id, "running")
+    logger.info("[Job %d] Starting path %d\n%s", job_id, 3 if run_path3 else 2, _format_params_for_log(params))
+    own = {"job_id": job_id, "path": "path3" if run_path3 else "path2", "started_at_utc": _utc(started),
+           "params_sha256": hashlib.sha256(json.dumps(params, sort_keys=True).encode("utf-8")).hexdigest()}
+    provenance = dict(_server_provenance(), tool_versions={}, **own)
+    try:
+        if run_path3 and _synthesized is not None and params == _synthesized["params"]:
+            logger.info("[Job %d] Reusing the netlist of job %d.", job_id, _synthesized["job_id"])
+            carried = _synthesized["provenance"]
+            provenance = dict(carried, tool_versions=dict(carried["tool_versions"]), **own)
+        else:
+            _synthesize(job_id, params, provenance)
+        design = _synthesized
+        metrics = design["metrics"]
+        if not metrics["timing_met"]:
+            slack = metrics["timing_slack_ns"]
+            reason = "Timing violated: slack %.2f ns%s." % (
+                slack, "" if slack <= -0.005 else " (a violation smaller than the resolution of the report)")
+            logger.warning("[Job %d] %s", job_id, reason)
+            _set_status(job_id, "timing_violated", metrics=metrics, provenance=provenance, reason=reason)
+            return
+        if run_path3:
+            metrics = _simulate(job_id, design, provenance)
+        _set_status(job_id, "success", metrics=metrics, provenance=provenance)
+        logger.info("[Job %d] Success.", job_id)
     except subprocess.TimeoutExpired:
-        logger.error(f"[Job {job_id}] Timed out after {SYNTH_TIMEOUT_SECONDS}s.")
-        _set_status(job_id, "timeout", reason="Exceeded %ds hard limit." % SYNTH_TIMEOUT_SECONDS)
-    except Exception as exc:
-        logger.error(f"[Job {job_id}] Error: {exc}")
-        _set_status(job_id, "error", reason=str(exc))
+        logger.error("[Job %d] Timed out after %ds.", job_id, TOOL_TIMEOUT_SECONDS)
+        _set_status(job_id, "timeout", reason="A tool run exceeded the limit of %d s." % TOOL_TIMEOUT_SECONDS,
+                    provenance=provenance)
+    except JobError as exc:
+        logger.error("[Job %d] Error: %s", job_id, exc)
+        _set_status(job_id, "error", reason=str(exc), metrics=exc.metrics, provenance=provenance)
+    except Exception as exc:  # the worker must survive any job
+        logger.exception("[Job %d] Error: %s", job_id, exc)
+        _set_status(job_id, "error", reason=str(exc) or type(exc).__name__, provenance=provenance)
 
 
 def _set_status(
@@ -289,15 +526,27 @@ def _set_status(
     status: str,
     metrics: Optional[Dict[str, Any]] = None,
     reason: Optional[str] = None,
+    provenance: Optional[Dict[str, Any]] = None,
 ) -> None:
+    now = time.time()
     with registry_lock:
         entry = job_registry.setdefault(job_id, {})
         entry["status"] = status
-        entry["updated_at"] = time.time()
+        entry["updated_at"] = now
         if metrics is not None:
             entry["metrics"] = metrics
         if reason is not None:
             entry["reason"] = reason
+        if provenance is not None:
+            provenance = dict(provenance)
+            if "submitted_at" in entry:
+                provenance["submitted_at_utc"] = _utc(entry["submitted_at"])
+            provenance["finished_at_utc"] = _utc(now)
+            entry["provenance"] = provenance
+        if status in FINAL_STATUSES:
+            finished = [key for key, value in job_registry.items() if value["status"] in FINAL_STATUSES]
+            for key in finished[:-MAX_FINISHED_JOBS]:
+                del job_registry[key]
 
 
 def _worker_loop() -> None:
@@ -306,7 +555,7 @@ def _worker_loop() -> None:
     while True:
         job_id, params, run_path3 = task_queue.get()
         try:
-            _run_synthesis(job_id, params, run_path3=run_path3)
+            _run_job(job_id, params, run_path3)
         finally:
             task_queue.task_done()
 
@@ -314,48 +563,33 @@ def _worker_loop() -> None:
 # ── Request Handlers ──────────────────────────────────────────────────────────
 
 def _handle_submit(payload: Dict[str, Any]) -> Dict[str, Any]:
-    job_id: int = payload.get("job_id", int(uuid.uuid4().int % 1_000_000))
-    params: Dict[str, Any] = payload["params"]
-    # Path 3 is now triggered by a boolean flag, not by presence of hex_data.
-    # The testbench uses LFSR stimuli, so no hex transfer is required.
-    run_path3: bool = bool(payload.get("run_path3", False))
-
-    synth_mode = str(params.get("synth_mode", "slow")).strip().lower()
-    top_module = str(params.get("top_module", "core")).strip().lower()
-    if synth_mode not in VALID_SYNTH_MODES or top_module not in VALID_TOP_MODULES:
-        return {"job_id": job_id, "status": "error",
-                "reason": f"invalid synth_mode {synth_mode!r} or top_module {top_module!r}"}
-
-    TERMINAL_STATUSES = frozenset({"success", "error", "timeout", "timing_violated"})
+    """
+    Queue one job. The server chooses the id: ids chosen by clients (for example trial
+    numbers that start at 0) collide, and a client then reads the result of another one.
+    """
+    global _last_job_id
+    params = payload.get("params")
+    if not isinstance(params, dict):
+        return {"status": "error", "reason": "submit needs \"params\": an object with the design parameters"}
+    run_path3 = payload.get("run_path3", False)
+    if not isinstance(run_path3, bool):
+        return {"status": "error", "reason": "run_path3 must be true or false"}
+    now = time.time()
     with registry_lock:
-        existing = job_registry.get(job_id)
-        if existing is not None and existing["status"] not in TERMINAL_STATUSES:
-            return {"job_id": job_id, "status": "error", "reason": "duplicate job_id"}
-        job_registry[job_id] = {
-            "status": "queued",
-            "submitted_at": time.time(),
-            "updated_at": time.time(),
-            "path3": run_path3,
-            "top_module": str(params.get("top_module", "core")),
-            "synth_mode": str(params.get("synth_mode", "slow")),
-        }
-
+        _last_job_id += 1
+        job_id = _last_job_id
+        job_registry[job_id] = {"status": "queued", "submitted_at": now, "updated_at": now}
     task_queue.put((job_id, params, run_path3))
-    phase = "Path 3 (VCS+PtPX)" if run_path3 else "Path 2 (synth only)"
-    logger.info("[Job %d] Accepted and queued.", job_id)
-    logger.info("[Job %d]   %s", job_id, phase)
-    logger.info("[Job %d]   synth_mode=%s  top_module=%s  queue=%d",
-                job_id, params.get("synth_mode", "slow"),
-                params.get("top_module", "core"), task_queue.qsize())
+    logger.info("[Job %d] Queued (path %d, %d waiting).", job_id, 3 if run_path3 else 2, task_queue.qsize())
     return {"job_id": job_id, "status": "accepted"}
 
 
 def _handle_status(payload: Dict[str, Any]) -> Dict[str, Any]:
-    job_id: int = payload["job_id"]
+    job_id = payload.get("job_id")
     with registry_lock:
-        entry = job_registry.get(job_id)
+        entry = dict(job_registry.get(job_id) or {})   # a copy: the worker may update the entry meanwhile
 
-    if entry is None:
+    if not entry:
         return {"job_id": job_id, "status": "error", "reason": "unknown job_id"}
 
     response: Dict[str, Any] = {"job_id": job_id, "status": entry["status"]}
@@ -363,6 +597,8 @@ def _handle_status(payload: Dict[str, Any]) -> Dict[str, Any]:
         response["metrics"] = entry["metrics"]
     if "reason" in entry:
         response["reason"] = entry["reason"]
+    if "provenance" in entry:
+        response["provenance"] = entry["provenance"]
     return response
 
 
@@ -379,7 +615,8 @@ def _dispatch(payload: Dict[str, Any]) -> Dict[str, Any]:
 # ── Connection Handler ────────────────────────────────────────────────────────
 
 def _handle_connection(conn: socket.socket, addr) -> None:
-    logger.info(f"Connection from {addr}")
+    logger.debug("Connection from %s", addr)
+    conn.settimeout(CONNECTION_TIMEOUT_SECONDS)
     try:
         data = b""
         while True:
@@ -391,6 +628,8 @@ def _handle_connection(conn: socket.socket, addr) -> None:
                 break
 
         payload = json.loads(data.decode("utf-8").strip())
+        if not isinstance(payload, dict):
+            raise ValueError("a message must be a JSON object")
         response = _dispatch(payload)
         conn.sendall((json.dumps(response) + "\n").encode("utf-8"))
     except json.JSONDecodeError as exc:
@@ -409,7 +648,13 @@ def _handle_connection(conn: socket.socket, addr) -> None:
 
 # ── Main Server Loop ──────────────────────────────────────────────────────────
 
+def _on_terminate(signum, frame):
+    """`kill` ends the server the way Ctrl-C does, so that main() can stop the running tool."""
+    raise KeyboardInterrupt
+
+
 def main() -> None:
+    signal.signal(signal.SIGTERM, _on_terminate)
     # Start the single worker thread (serializes EDA jobs for license compliance)
     worker = threading.Thread(target=_worker_loop, daemon=True, name="eda-worker")
     worker.start()
@@ -433,6 +678,13 @@ def main() -> None:
         logger.info("Shutting down EDA Server.")
     finally:
         server_sock.close()
+        running = _tool
+        if running is not None:
+            logger.info("Stopping the running tool.")
+            try:
+                os.killpg(running.pid, signal.SIGTERM)
+            except OSError:
+                pass
 
 
 if __name__ == "__main__":

@@ -3,225 +3,230 @@
 json_to_svh.py — Server-side parameter translation script.
 
 Reads a JSON parameter dictionary (from stdin or function call) and:
-  1. Applies the software-to-RTL mathematical mapping defined in README Section 2.2.
-  2. Writes `../fsl-hd/verilog/include/config_macros.svh` with `define macros.
-  3. Patches `../fsl-hd/tcl/synth_dse.tcl` (from dc/synth_template_*.tcl) with the
-     correct `create_clock` period derived from the `frequency` parameter.
-  4. Injects TOP_MODULE_PLACEHOLDER with the top_module value ("core" or "hd_top").
-  5. Injects Synthesis Optimization DSE options (syn_map_effort, syn_opt_effort)
-     and the synthesis strategy TCL block from granular flags (enable_clock_gating,
-     enable_retime, compile_* options, etc.).
-  6. Writes `../fsl-hd/verilog/tb/tb_macros.svh` with Testbench constants for Path 3.
-     (LFSR-based testbenches — no hex file paths needed; tb_macros only carries clock period)
+  1. Maps the parameters to the build macros of the HD core and refuses a value the
+     core cannot be built with, naming the allowed ones.
+  2. Writes `config_macros.svh` with the build macros.
+  3. Writes `synth_dse.tcl` from dc/synth_template.tcl: clock period from
+     `frequency`, top module, synthesis strategy flags.
+  4. Writes `tb_macros.svh` with what Path 3 simulates: clock period, classes, features.
+  5. Returns (and prints as one JSON line) what it generated: macro values, the
+     parameters without effect, the SHA-256 of each generated file.
 
-Server deployment layout assumed:
-  ~/workspace/
-    ├── fsl-hd/                          ← existing hardware project
-    │   ├── verilog/include/             ← config_macros.svh written here
-    │   ├── tcl/                         ← synth_dse.tcl written here
-    │   └── verilog/tb/                  ← tb_macros.svh written here
-    └── full-stack-opt/                  ← this script lives here
-        └── dc/synth_template_slow.tcl   ← TCL template (slow mode)
-        └── dc/synth_template_fast.tcl   ← TCL template (fast mode)
+The hardware project is not part of this repository (docs/hardware_interface.md says
+what it must contain). Its folder is $FSO_HW_DIR, by default fsl-hd/ next to this one.
+
+Where the files go:
+  default (what the Makefile reads):
+    $FSO_HW_DIR/verilog/include/config_macros.svh
+    ./dc/synth_dse.tcl
+    $FSO_HW_DIR/verilog/tb/tb_macros.svh
+  with `--out-dir DIR` (or the environment variable FSO_GEN_DIR): all three in DIR.
 
 Usage (called by eda_server.py via subprocess):
-  echo '<json_params>' | python json_to_svh.py
+  echo '<json_params>' | python3 json_to_svh.py [--out-dir DIR]
 
-The JSON is read from stdin. Exit code 0 = success, non-zero = failure.
+Exit code 0 = success, non-zero = failure (reason on stderr).
+This file runs on the EDA server and must stay Python 3.6 compatible.
 """
 
+import argparse
+import hashlib
 import json
-import math
+import os
 import re
 import sys
 from pathlib import Path
-from typing import Dict, List, Union
+from typing import Any, Dict, List, Optional, Tuple, Union
 
-# ── File paths (relative to this script's location on the EDA server) ──────
-# This script lives in full-stack-opt/; hardware project is in the sibling fsl-hd/.
-SCRIPT_DIR  = Path(__file__).parent            # ~/workspace/full-stack-opt/
-FSL_HD_DIR  = SCRIPT_DIR.parent / "fsl-hd"    # ~/workspace/fsl-hd/
+# ── File paths ───────────────────────────────────────────────────────────────
+# `resolve()` matters: with Python 3.6, `__file__` is relative when the script is started
+# from its own folder.
+SCRIPT_DIR  = Path(__file__).resolve().parent
+HW_DIR      = Path(os.environ.get("FSO_HW_DIR") or SCRIPT_DIR.parent / "fsl-hd").resolve()
 
-SVH_OUTPUT        = FSL_HD_DIR / "verilog" / "include" / "config_macros.svh"
-# Slow template (synth_template_slow.tcl) — full PatterNet/SRAMs synthesized from RTL
-# Fast template (synth_template_fast.tcl) — PatterNet/SRAMs treated as black boxes
-TCL_TEMPLATE_SLOW = SCRIPT_DIR / "dc" / "synth_template_slow.tcl"
-TCL_TEMPLATE_FAST = SCRIPT_DIR / "dc" / "synth_template_fast.tcl"
+SVH_OUTPUT        = HW_DIR / "verilog" / "include" / "config_macros.svh"
+TCL_TEMPLATE      = SCRIPT_DIR / "dc" / "synth_template.tcl"
 TCL_OUTPUT        = SCRIPT_DIR / "dc" / "synth_dse.tcl"
-# tb_macros.svh lives alongside the LFSR testbenches in fsl-hd/verilog/tb/
-TB_MACROS_OUTPUT  = FSL_HD_DIR / "verilog" / "tb" / "tb_macros.svh"
+TB_MACROS_OUTPUT  = HW_DIR / "verilog" / "tb" / "tb_macros.svh"
+
+# The line of stdout that carries the result of translate() as JSON.
+INFO_PREFIX = "JSON_TO_SVH_INFO: "
+
+# Which top modules exist is up to the hardware project (its flow_config.tcl refuses others).
+# The name ends up on a make command line, so it must be a plain identifier.
+_TOP_MODULE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\Z")
+VALID_SYNTH_MODES = ("slow", "fast")
 
 
-# ── Hardware / RTL invariants (mirrored from param.vh) ───────────────────────
+def output_paths(out_dir=None):
+    # type: (Optional[Union[str, Path]]) -> Dict[str, Path]
+    """Where the three generated files go: `out_dir`, else $FSO_GEN_DIR, else the default paths."""
+    if out_dir is None:
+        out_dir = os.environ.get("FSO_GEN_DIR") or None
+    if out_dir is None:
+        return {"svh": SVH_OUTPUT, "tcl": TCL_OUTPUT, "tb": TB_MACROS_OUTPUT}
+    directory = Path(str(out_dir)).resolve()
+    return {"svh": directory / "config_macros.svh", "tcl": directory / "synth_dse.tcl",
+            "tb": directory / "tb_macros.svh"}
+
+
+# ── Which parameters reach the hardware ──────────────────────────────────────
 #
-# 這些常數必須與 RTL 中的 param.vh 保持一致；用來在 Python 端做「事前 sanity check」，
-# 避免 DSE/BO 傳入的參數組合產生結構上不合法的 RTL（例如負的位寬、SIPO 長度不整除等）。
+# The HD core is parameterized; its encoding function is not. Every build computes
+# the same hypervector from the same weights and features, so a build parameter
+# trades area against cycles, or removes capacity the task does not need.
+#
+#   parameter         macro             meaning in the hardware
+#   encoder_x_dim     ENC_INPUTS_NUM    inputs of each adder tree
+#   encoder_y_dim     ENC_OUTPUTS_NUM   number of adder trees
+#   hd_dim            HV_LENGTH         longest hypervector: width of the distance counters
+#   num_classes       CLASS_SLOTS       classes compared in one pass (smallest size that fits)
+#   num_classes,      CLASS_MEM_WORDS   class memory (smallest size that fits)
+#     hd_dim
+#   enable_training   TRAIN_ENABLE      on-chip training block, present or not
+#
+# `class_slots` and `class_mem_words` set the last two sizes directly. Without
+# num_classes the sizes of the reference configuration are used. The hypervector length of one
+# run is set by the instructions, not by the build: a core built for 4096 bits also
+# runs 1024 or 2048.
+#
+# `num_features` changes the simulated program only. Every 64 bits of the hypervector
+# encode one segment of the features, so a shorter hypervector needs longer segments,
+# hence more cycles per word, for the same input. Without it a segment has 8 features.
+#
+# Parameters of the software model that have no counterpart in this block:
+#   inner_dim                      hidden layer of the classifier that only exists while the
+#                                  CNN is trained; it is dropped afterwards
+#   reram_size                     rows of the RRAM array, which is outside the HD core
+#   out_channels_*, kernel_size_*, stride_*, padding_*, dilation_*, cnn_*_dim_*
+#                                  the CNN in front of the HD core
+# A job may carry them. They are listed in `params_without_rtl_effect` of the reply.
+ENCODER_INPUTS = (2, 4, 8)
+ENCODER_TREES = (8, 16, 32)
+CLASS_SLOTS = (16, 32, 64, 128)
+CLASS_MEM_WORDS = (256, 512, 1024, 4096)       # sizes that can be built from the available macros
 
-# Search / classification 固定架構
-CLASS_LABEL_WIDTH: int = 7      # param.vh: CLASS_LABEL_WIDTH
-HAMMING_DIST_WIDTH: int = 13    # param.vh: HAMMING_DIST_WIDTH
+WORD_BITS = 64                                 # one memory word, one encoded word
+MAX_HD_DIM = 8128                              # largest multiple of 64 a 13-bit distance can hold
+# A program stores the classes 16 words apart, in blocks of at most 1024 bits per class.
+CLASS_STRIDE_WORDS = 16
+BITS_PER_BLOCK = CLASS_STRIDE_WORDS * WORD_BITS
+SEGMENT_FEATURES = (8, 16, 32, 64)             # features the encoder can turn into one word
 
-# Training path 固定架構
-TRAINING_DATA_NUM: int = 8      # param.vh: TRAINING_DATA_NUM
-SP_TRAINING_WIDTH: int = 512    # param.vh: SP_TRAINING_WIDTH
+# The reference configuration: the sizes that the original RTL had built in.
+REFERENCE_CONFIG = {
+    "ENC_INPUTS_NUM": 8, "ENC_OUTPUTS_NUM": 32, "HV_LENGTH": 4096,
+    "CLASS_SLOTS": 128, "CLASS_MEM_WORDS": 4096, "TRAIN_ENABLE": 1,
+}
 
-# Encoder weight bus 寬度（用於 SIPO: IDATA_WIDTH=HV_SEG_WIDTH, ODATA_WIDTH=WEIGHT_BUS_WIDTH）
-WEIGHT_BUS_WIDTH: int = 256     # param.vh: WEIGHT_BUS_WIDTH
+# Parameters that change the RTL macros or the synthesis run. Any other parameter in
+# a job is listed in `params_without_rtl_effect`.
+RTL_PARAMS = ("hd_dim", "encoder_x_dim", "encoder_y_dim", "num_classes", "class_slots",
+               "class_mem_words", "enable_training")
+PROGRAM_PARAMS = ("num_features",)             # with num_classes: what the testbench runs
+FLOW_PARAMS = (
+    "frequency", "synth_mode", "top_module",
+    "syn_map_effort", "syn_opt_effort",
+    "enable_clock_gating", "max_area_ignore_tns", "enable_retime",
+    "compile_timing_high_effort", "compile_area_high_effort", "compile_ultra_gate_clock",
+    "compile_exact_map", "compile_no_autoungroup", "compile_clock_gating_through_hierarchy",
+    "enable_leakage_optimization", "enable_dynamic_optimization", "enable_enhanced_resource_sharing",
+    "dp_smartgen_strategy",
+)
 
-# 由上述常數導出的幾個安全條件
-MIN_HV_SEG_WIDTH: int = CLASS_LABEL_WIDTH + HAMMING_DIST_WIDTH  # for {label,dist} packing
-MAX_HD_DIM_FROM_HAMMING: int = (1 << HAMMING_DIST_WIDTH) - 1    # Hamming distance不溢位的上限
+
+def _integer(params, name):
+    # type: (dict, str) -> int
+    """A parameter as an integer; 2048.5, "abc" and True are errors, not rounded values."""
+    value = params[name]
+    try:
+        number = float(value)
+        if isinstance(value, bool) or number != int(number):
+            raise ValueError
+    except (TypeError, ValueError, OverflowError):
+        raise ValueError("%s must be an integer; got %r." % (name, value))
+    return int(number)
 
 
-# ── Mathematical Mapping ─────────────────────────────────────────────────────
+def _one_of(name, value, allowed):
+    # type: (str, int, Tuple[int, ...]) -> int
+    if value not in allowed:
+        raise ValueError("%s must be one of %s; got %d." % (name, ", ".join(map(str, allowed)), value))
+    return value
 
-def _derive_macros(params: dict) -> Dict[str, Union[int, str]]:
-    """
-    Apply the mathematical relationships from README Section 2.2 to produce
-    a flat dictionary of {MACRO_NAME: value} entries for the SVH file，並在此處
-    做所有與 RTL 結構相關的「參數合理性檢查」。
 
-    Parameter conventions (all integers unless noted):
-      hd_dim           : Hypervector dimension (HV_LENGTH)
-      inner_dim        : Inner dimension of the HD encoder
-      reram_size       : Number of RRAM rows (must be power-of-2 friendly)
-      cnn_x_dim_1/2    : CNN spatial PE columns (Layer 1/2)
-      cnn_y_dim_1/2    : CNN spatial PE rows (Layer 1/2)
-      out_channels_1/2 : CNN output channel count (Layer 1/2)
-      encoder_x_dim    : Encoder PE columns
-      encoder_y_dim    : Encoder PE rows
-      frequency        : Operating frequency in Hz (e.g. 1e8 = 100 MHz)
-    """
-    hd_dim: int = int(params["hd_dim"])
-    inner_dim: int = int(params["inner_dim"])
-    reram_size: int = int(params["reram_size"])
+def class_words(num_classes, hd_dim):
+    # type: (int, int) -> int
+    """Words of class memory that a program uses for this many classes and this length."""
+    blocks = -(-hd_dim // BITS_PER_BLOCK)
+    return blocks * CLASS_STRIDE_WORDS * num_classes
 
-    cnn_x_dim_1: int = int(params["cnn_x_dim_1"])
-    cnn_y_dim_1: int = int(params["cnn_y_dim_1"])
-    cnn_x_dim_2: int = int(params["cnn_x_dim_2"])
-    cnn_y_dim_2: int = int(params["cnn_y_dim_2"])
-    out_channels_1: int = int(params["out_channels_1"])
-    out_channels_2: int = int(params["out_channels_2"])
 
-    encoder_x_dim: int = int(params["encoder_x_dim"])
-    encoder_y_dim: int = int(params["encoder_y_dim"])
+def features_per_segment(params):
+    # type: (dict) -> int
+    """The shortest segments with which this hypervector length covers all features."""
+    if "num_features" not in params:
+        return SEGMENT_FEATURES[0]
+    features = _integer(params, "num_features")
+    segments = _integer(params, "hd_dim") // WORD_BITS
+    if not 1 <= features <= segments * SEGMENT_FEATURES[-1]:
+        raise ValueError("num_features must be between 1 and %d for hd_dim %d (%d segments of at most %d features); got %d."
+                         % (segments * SEGMENT_FEATURES[-1], segments * WORD_BITS, segments, SEGMENT_FEATURES[-1], features))
+    return min(size for size in SEGMENT_FEATURES if segments * size >= features)
 
-    # ── Basic positivity / range checks ────────────────────────────────────
-    if hd_dim <= 0:
-        raise ValueError(f"hd_dim must be positive; got {hd_dim}.")
-    if hd_dim > MAX_HD_DIM_FROM_HAMMING:
-        raise ValueError(
-            f"hd_dim ({hd_dim}) is too large for fixed HAMMING_DIST_WIDTH={HAMMING_DIST_WIDTH}. "
-            f"Max supported (without distance overflow) is {MAX_HD_DIM_FROM_HAMMING}."
-        )
 
-    if inner_dim <= 0:
-        raise ValueError(f"inner_dim must be positive; got {inner_dim}.")
+def _derive_macros(params):
+    # type: (dict) -> Dict[str, int]
+    """The build macros of one job, or ValueError with the reason and the allowed values."""
+    missing = [name for name in ("hd_dim", "encoder_x_dim", "encoder_y_dim") if name not in params]
+    if missing:
+        raise ValueError("Missing parameter(s): %s." % ", ".join(missing))
 
-    if reram_size <= 0:
-        raise ValueError(f"reram_size must be positive; got {reram_size}.")
-    # Hardware expects row address to be a clean log2; enforce power-of-two row count.
-    if reram_size & (reram_size - 1) != 0:
-        raise ValueError(
-            f"reram_size ({reram_size}) must be a power of 2 so that row addressing "
-            "matches the RTL layout."
-        )
+    hd_dim = _integer(params, "hd_dim")
+    if hd_dim <= 0 or hd_dim % WORD_BITS or hd_dim > MAX_HD_DIM:
+        raise ValueError("hd_dim must be a multiple of %d between %d and %d; got %d."
+                         % (WORD_BITS, WORD_BITS, MAX_HD_DIM, hd_dim))
+    inputs = _one_of("encoder_x_dim (inputs per adder tree)", _integer(params, "encoder_x_dim"), ENCODER_INPUTS)
+    trees = _one_of("encoder_y_dim (adder trees)", _integer(params, "encoder_y_dim"), ENCODER_TREES)
 
-    if encoder_x_dim <= 0 or encoder_y_dim <= 0:
-        raise ValueError(
-            f"encoder_x_dim and encoder_y_dim must be positive; "
-            f"got ({encoder_x_dim}, {encoder_y_dim})."
-        )
+    num_classes = _integer(params, "num_classes") if "num_classes" in params else None
+    if num_classes is not None and not 2 <= num_classes <= CLASS_SLOTS[-1]:
+        raise ValueError("num_classes must be between 2 and %d; got %d." % (CLASS_SLOTS[-1], num_classes))
 
-    # RRAM address width: ceil(log2(reram_size))
-    rram_row_addr_width: int = math.ceil(math.log2(reram_size))
+    # sizes: explicit, else the smallest that fits the task, else the reference
+    if "class_slots" in params:
+        slots = _one_of("class_slots", _integer(params, "class_slots"), CLASS_SLOTS)
+    elif num_classes is not None:
+        slots = min(size for size in CLASS_SLOTS if size >= num_classes)
+    else:
+        slots = REFERENCE_CONFIG["CLASS_SLOTS"]
+    needed = None if num_classes is None else class_words(num_classes, hd_dim)
+    if "class_mem_words" in params:
+        words = _one_of("class_mem_words", _integer(params, "class_mem_words"), CLASS_MEM_WORDS)
+    elif needed is not None:
+        words = min([size for size in CLASS_MEM_WORDS if size >= needed] or [CLASS_MEM_WORDS[-1]])
+    else:
+        words = REFERENCE_CONFIG["CLASS_MEM_WORDS"]
+    if num_classes is not None and slots < num_classes:
+        raise ValueError("class_slots (%d) is smaller than num_classes (%d)." % (slots, num_classes))
+    if needed is not None and words < needed:
+        raise ValueError("%d classes of %d bits need %d words of class memory; the core has %d."
+                         % (num_classes, hd_dim, needed, words))
 
-    # Encoder PE count
-    enc_inputs_num: int = encoder_x_dim * encoder_y_dim
-
-    # Encoder weight RF: inner_dim = OUTPUTS_NUM (32) × RF_ROWS
-    # WEIGHT_MEM_ADDR_WIDTH = ceil(log2(RF_ROWS))
-    outputs_num: int = 32  # from param_opt.vh
-    rf_rows: int = inner_dim // outputs_num
-    if rf_rows <= 0:
-        raise ValueError(f"inner_dim ({inner_dim}) must be >= OUTPUTS_NUM ({outputs_num}).")
-    weight_mem_addr_width: int = max(1, math.ceil(math.log2(rf_rows)))
-
-    # Hypervector segment width: hd_dim / (encoder_x_dim * encoder_y_dim)
-    # Integer division — must divide evenly for valid RTL
-    if hd_dim % enc_inputs_num != 0:
-        raise ValueError(
-            f"hd_dim ({hd_dim}) must be divisible by encoder_x_dim*encoder_y_dim "
-            f"({enc_inputs_num}). Got remainder {hd_dim % enc_inputs_num}."
-        )
-    hv_seg_width: int = hd_dim // enc_inputs_num
-
-    # ── Structural safety checks for HV_SEG_WIDTH ──────────────────────────
-    # 1) Search path：必須能容納 {class_label, hamming_distance} 兩個欄位
-    if hv_seg_width < MIN_HV_SEG_WIDTH:
-        raise ValueError(
-            f"Derived HV_SEG_WIDTH={hv_seg_width} is too small for "
-            f"HAMMING_DIST_WIDTH={HAMMING_DIST_WIDTH} and CLASS_LABEL_WIDTH={CLASS_LABEL_WIDTH}; "
-            f"need at least {MIN_HV_SEG_WIDTH} bits so that "
-            "({class_label, distance}) fits in one segment."
-        )
-
-    # 2) Encoder weight SIPO：IDATA_WIDTH=HV_SEG_WIDTH 必須整除 WEIGHT_BUS_WIDTH
-    if WEIGHT_BUS_WIDTH % hv_seg_width != 0:
-        raise ValueError(
-            f"Derived HV_SEG_WIDTH={hv_seg_width} does not divide WEIGHT_BUS_WIDTH="
-            f"{WEIGHT_BUS_WIDTH}. SIPO(ins_sipo_weight) requires WEIGHT_BUS_WIDTH "
-            "to be an integer multiple of HV_SEG_WIDTH."
-        )
-
-    # 3) Training path：TRAINING_DATA_NUM * HV_SEG_WIDTH <= SP_TRAINING_WIDTH
-    if TRAINING_DATA_NUM * hv_seg_width > SP_TRAINING_WIDTH:
-        raise ValueError(
-            f"TRAINING_DATA_NUM * HV_SEG_WIDTH = {TRAINING_DATA_NUM * hv_seg_width} "
-            f"exceeds SP_TRAINING_WIDTH={SP_TRAINING_WIDTH}. "
-            "Increase SP_TRAINING_WIDTH or decrease hv_dim / encoder grid."
-        )
-
-    macros: Dict[str, Union[int, str]] = {
-        # Hypervector geometry
+    return {
+        "ENC_INPUTS_NUM": inputs,
+        "ENC_OUTPUTS_NUM": trees,
         "HV_LENGTH": hd_dim,
-        "INNER_DIM": inner_dim,
-        "HV_SEG_WIDTH": hv_seg_width,
-
-        # RRAM
-        "RRAM_ROW_ADDR_WIDTH": rram_row_addr_width,
-
-        # CNN Layer 1 spatial mapping
-        "CNN1_INPUTS_NUM": cnn_x_dim_1 * cnn_y_dim_1,
-        "CNN1_OUTPUTS_NUM": out_channels_1,
-
-        # CNN Layer 2 spatial mapping
-        "CNN2_INPUTS_NUM": cnn_x_dim_2 * cnn_y_dim_2,
-        "CNN2_OUTPUTS_NUM": out_channels_2,
-
-        # Encoder spatial mapping
-        "ENC_INPUTS_NUM": enc_inputs_num,
-
-        # Encoder weight RF address width (inner_dim / OUTPUTS_NUM rows)
-        "WEIGHT_MEM_ADDR_WIDTH": weight_mem_addr_width,
+        "CLASS_SLOTS": slots,
+        "CLASS_MEM_WORDS": words,
+        "TRAIN_ENABLE": 1 if _is_true(params, "enable_training", default=True) else 0,
     }
-    return macros
 
 
-def _write_svh(macros: Dict[str, Union[int, str]], output_path: Path) -> None:
-    """Write the macro dictionary to a SystemVerilog header (.svh) file."""
-    output_path.parent.mkdir(parents=True, exist_ok=True)
-    lines = [
-        "// AUTO-GENERATED by json_to_svh.py — DO NOT EDIT MANUALLY",
-        "// Generated at runtime by the DSE framework.",
-        "`ifndef CONFIG_MACROS_SVH",
-        "`define CONFIG_MACROS_SVH",
-        "",
-    ]
-    for name, value in macros.items():
-        lines.append(f"`define {name} {value}")
-    lines += ["", "`endif // CONFIG_MACROS_SVH", ""]
-    output_path.write_text("\n".join(lines), encoding="utf-8")
+def classify_config(macros):
+    # type: (Dict[str, int]) -> str
+    """"reference" for the sizes of the original RTL, "variant" for any other build."""
+    return "reference" if macros == REFERENCE_CONFIG else "variant"
 
 
 # ── Synthesis Strategy (Granular Flags) ───────────────────────────────────────
@@ -242,38 +247,81 @@ def _write_svh(macros: Dict[str, Union[int, str]], output_path: Path) -> None:
 #   enable_leakage_optimization      → set_leakage_optimization true
 #   enable_dynamic_optimization      → set_dynamic_optimization true
 #   enable_enhanced_resource_sharing → set compile_enhanced_resource_sharing true
-#   dp_smartgen_strategy            → none | timing | area (set_dp_smartgen_options)
+#   dp_smartgen_strategy            → none | timing | area
+#                                      (set_dp_smartgen_options -optimize_for speed | area)
 
-# Synthesis Optimization DSE: valid values for BO-tunable flags (conf/params_prop/cimloop.yaml)
+# Effort levels accepted for syn_map_effort / syn_opt_effort.
 _EFFORT_LEVELS = ("low", "medium", "high")
-_ENABLE_TRUE = ("true", "1", "yes")
+_ON = ("true", "1", "yes")
+_OFF = ("false", "0", "no")
+
+# dp_smartgen_strategy value -> value of `set_dp_smartgen_options -optimize_for`.
+# The option used before, `-optimization_strategy`, is "unknown option (CMD-010)" in
+# Design Compiler L-2016.03-SP1; that version documents
+# `-optimize_for default | area | speed | area,speed`.
+_DP_SMARTGEN_OPTIMIZE_FOR = {"none": None, "timing": "speed", "area": "area"}
+
+# Options that Design Compiler L-2016.03-SP1 accepts and then does not act on:
+# measured in the audit of 2026-12-23, the netlist was identical with and without
+# each of them. They are still written to the TCL (another tool version may act on
+# them); a job that switches one on gets it listed in `params_not_applied`.
+_OPTIONS_IGNORED_BY_TOOL = {
+    "compile_timing_high_effort": "compile_ultra -timing_high_effort_script is ignored by Design Compiler "
+                                  "L-2016.03-SP1 (OPT-1342)",
+    "compile_area_high_effort": "compile_ultra -area_high_effort_script is ignored by Design Compiler "
+                                "L-2016.03-SP1 (OPT-1341)",
+    "enable_leakage_optimization": "set_leakage_optimization is accepted and ignored by Design Compiler "
+                                   "L-2016.03-SP1 (same netlist with and without it)",
+    "enable_dynamic_optimization": "set_dynamic_optimization is accepted and ignored by Design Compiler "
+                                   "L-2016.03-SP1 (same netlist with and without it)",
+    "max_area_ignore_tns": "set_max_area 0 -ignore_tns is accepted and ignored by Design Compiler "
+                           "L-2016.03-SP1 (same netlist as set_max_area 0)",
+}
+
+
+def _dp_smartgen_option(params):
+    # type: (dict) -> Optional[str]
+    """The -optimize_for value for this job, or None for no datapath command."""
+    value = str(params.get("dp_smartgen_strategy", "none")).strip().lower()
+    if value not in _DP_SMARTGEN_OPTIMIZE_FOR:
+        raise ValueError("dp_smartgen_strategy must be one of %s; got %r."
+                         % (", ".join(sorted(_DP_SMARTGEN_OPTIMIZE_FOR)), params.get("dp_smartgen_strategy")))
+    return _DP_SMARTGEN_OPTIMIZE_FOR[value]
+
+
+def _effort(params, key):
+    # type: (dict, str) -> str
+    value = str(params.get(key, "low")).strip().lower()     # low = nothing beyond compile_ultra
+    if value not in _EFFORT_LEVELS:
+        raise ValueError("%s must be one of %s; got %r." % (key, ", ".join(_EFFORT_LEVELS), params.get(key)))
+    return value
 
 
 def _build_synth_dse_options_block(params: dict) -> str:
     """
-    Build TCL block for SYNTH_DSE_OPTIONS_PLACEHOLDER from BO params.
-    Injects set_app_var for syn_map_effort / syn_opt_effort only.
-    (Clock gating moved to strategy block via enable_clock_gating.)
+    Build the TCL block for SYNTH_DSE_OPTIONS_PLACEHOLDER.
+
+    The two effort levels are handed to the template as plain Tcl variables. They are
+    NOT written as `set_app_var compile_map_effort` / `compile_opt_effort` any more:
+    Design Compiler has no such application variables and answers with
+    "Error: Variable 'compile_map_effort' is not an application variable. (CMD-104)",
+    so in the recorded runs the two parameters never changed the synthesis.
+    `compile_ultra` has no effort option; a template that wants to act on the levels
+    reads $syn_map_effort / $syn_opt_effort.
     """
-    lines = ["# Synthesis Optimization DSE (syn_map_effort, syn_opt_effort)"]
-
-    map_effort = str(params.get("syn_map_effort", "medium")).strip().lower()
-    if map_effort not in _EFFORT_LEVELS:
-        map_effort = "medium"
-    lines.append("set_app_var compile_map_effort " + map_effort)
-
-    opt_effort = str(params.get("syn_opt_effort", "medium")).strip().lower()
-    if opt_effort not in _EFFORT_LEVELS:
-        opt_effort = "medium"
-    lines.append("set_app_var compile_opt_effort " + opt_effort)
-
-    return "\n".join(lines)
+    return "\n".join([
+        "# Effort levels requested by the job (plain Tcl variables; see json_to_svh.py)",
+        "set syn_map_effort " + _effort(params, "syn_map_effort"),
+        "set syn_opt_effort " + _effort(params, "syn_opt_effort"),
+    ])
 
 
 def _is_true(params: dict, key: str, default: bool = False) -> bool:
-    """Check if a param is truthy ('true', '1', 'yes')."""
-    val = str(params.get(key, "false" if not default else "true")).strip().lower()
-    return val in _ENABLE_TRUE
+    """A switch of the job. A value that is neither on nor off is an error, not "off"."""
+    value = str(params.get(key, default)).strip().lower()
+    if value not in _ON + _OFF:
+        raise ValueError("%s must be true or false; got %r." % (key, params[key]))
+    return value in _ON
 
 
 def _build_synth_strategy_block(params: dict) -> str:
@@ -288,9 +336,9 @@ def _build_synth_strategy_block(params: dict) -> str:
         lines.append("set compile_enhanced_resource_sharing true")
 
     # 2) DP Smartgen strategy
-    dp_strat = str(params.get("dp_smartgen_strategy", "none")).strip().lower()
-    if dp_strat in ("timing", "area"):
-        lines.append(f"set_dp_smartgen_options -optimization_strategy {dp_strat}")
+    optimize_for = _dp_smartgen_option(params)
+    if optimize_for:
+        lines.append("set_dp_smartgen_options -optimize_for " + optimize_for)
 
     # 3) Max area (secondary optimization target)
     if _is_true(params, "max_area_ignore_tns"):
@@ -332,159 +380,167 @@ def _build_synth_strategy_block(params: dict) -> str:
     return "\n".join(lines)
 
 
-def _inject_top_module(output_path: Path, top_module: str) -> None:
-    """
-    Replace TOP_MODULE_PLACEHOLDER in the TCL file with the actual top module name.
+# ── Generated file contents ───────────────────────────────────────────────────
 
-    Controls both the DC elaboration root and (indirectly) which VCS testbench the
-    Makefile selects for Path 3:
-      top_module="core"    → elaborate core;  Path 3 uses tb_core_timing.sv
-      top_module="hd_top"  → elaborate hd_top; Path 3 uses tb_hd_top_timing.sv
-    """
-    placeholder = "TOP_MODULE_PLACEHOLDER"
-    content = output_path.read_text(encoding="utf-8")
-    if placeholder not in content:
-        return
-    tm = str(top_module).strip().lower()
-    if tm not in ("core", "hd_top"):
-        import warnings
-        warnings.warn(
-            "Unknown top_module %r, defaulting to 'core'. Valid: ('core', 'hd_top')" % tm
-        )
-        tm = "core"
-    content = content.replace(placeholder, tm)
-    output_path.write_text(content, encoding="utf-8")
+def _clock_period_ns(params):
+    # type: (dict) -> float
+    """Clock period in ns from the `frequency` parameter (Hz). The parameter is required."""
+    if "frequency" not in params:
+        raise ValueError("Missing parameter: frequency (Hz). No default clock is assumed.")
+    frequency_hz = float(params["frequency"])
+    if frequency_hz <= 0:
+        raise ValueError("frequency must be positive; got %r." % params["frequency"])
+    return round(1e9 / frequency_hz, 4)
 
 
-def _inject_synth_dse_options(output_path: Path, params: dict) -> None:
-    """Replace SYNTH_DSE_OPTIONS_PLACEHOLDER in the TCL file at output_path with the DSE options block."""
-    placeholder = "# SYNTH_DSE_OPTIONS_PLACEHOLDER"
-    content = output_path.read_text(encoding="utf-8")
-    if placeholder not in content:
-        return
-    block = _build_synth_dse_options_block(params)
-    content = content.replace(placeholder, block)
-    output_path.write_text(content, encoding="utf-8")
-
-
-def _inject_synth_strategy(output_path: Path, params: dict) -> None:
-    """
-    Replace the SYNTH_PROFILE_PLACEHOLDER token in the TCL file with the
-    synthesis strategy block built from granular flags.
-    """
-    placeholder = "# SYNTH_PROFILE_PLACEHOLDER"
-    content = output_path.read_text(encoding="utf-8")
-    if placeholder not in content:
-        return
-    strategy_block = _build_synth_strategy_block(params)
-    content = content.replace(placeholder, strategy_block)
-    output_path.write_text(content, encoding="utf-8")
-
-
-# ── Testbench Macro Generation ────────────────────────────────────────────────
-
-def _write_tb_macros(params: dict, output_path: Path) -> None:
-    """
-    Generate `fsl-hd/verilog/tb/tb_macros.svh` with Testbench constants derived
-    from the current BO parameter configuration.
-
-    Path 3 uses LFSR-based testbenches (tb_core_timing.sv / tb_hd_top_timing.sv)
-    that self-generate random stimuli, so NO hex file paths are needed here.
-
-    Generated macros:
-      TB_CLK_PERIOD_NS — full clock period in ns (drives the clock generator in the TB)
-    """
-    frequency_hz: float = float(params.get("frequency", 2e8))
-    period_ns: float = round(1e9 / frequency_hz, 4)
-
+def _render_svh(macros):
+    # type: (Dict[str, Union[int, str]]) -> str
     lines = [
         "// AUTO-GENERATED by json_to_svh.py — DO NOT EDIT MANUALLY",
-        "// Used by LFSR-based testbenches (tb_core_timing.sv / tb_hd_top_timing.sv).",
-        "// No hex data files are required — testbench generates its own LFSR stimuli.",
+        "// Generated at runtime by the DSE framework.",
+        "`ifndef CONFIG_MACROS_SVH",
+        "`define CONFIG_MACROS_SVH",
+        "",
+    ]
+    for name, value in macros.items():
+        lines.append("`define %s %s" % (name, value))
+    lines += ["", "`endif // CONFIG_MACROS_SVH", ""]
+    return "\n".join(lines)
+
+
+def _render_tb_macros(period_ns, num_classes=None, segment=SEGMENT_FEATURES[0]):
+    # type: (float, Optional[int], int) -> str
+    """tb_macros.svh: the clock period, and the classes and segment length to simulate if not the default."""
+    lines = [
+        "// AUTO-GENERATED by json_to_svh.py — DO NOT EDIT MANUALLY",
         "`ifndef TB_MACROS_SVH",
         "`define TB_MACROS_SVH",
         "",
         "`define TB_CLK_PERIOD_NS  " + str(period_ns),
-        "",
-        "`endif // TB_MACROS_SVH",
-        "",
     ]
-    output_path.parent.mkdir(parents=True, exist_ok=True)
-    output_path.write_text("\n".join(lines), encoding="utf-8")
+    if num_classes is not None:
+        lines.append("`define TB_NUM_CLASSES  %d" % num_classes)
+    log2 = SEGMENT_FEATURES.index(segment)
+    if log2:
+        # The first stage of the encoder drops one bit per doubling of the segment.
+        lines += ["`define TB_FEAT_LOG2  %d" % log2, "`define TB_TRUNC_SHIFT  %d" % log2]
+    return "\n".join(lines + ["", "`endif // TB_MACROS_SVH", ""])
 
 
-# ── Clock TCL Patching ────────────────────────────────────────────────────────
-
-def _patch_tcl_clock(frequency_hz: float, template_path: Path, output_path: Path) -> None:
+def _render_tcl(params, template_text, period_ns, top_module, synth_mode):
+    # type: (dict, str, float, str, str) -> str
     """
-    Patch the DC synthesis TCL script to set the correct clock period.
-
-    The template TCL file must contain a placeholder line of the form:
-        create_clock -period CLOCK_PERIOD_PLACEHOLDER [get_ports clk]
-
-    This function replaces CLOCK_PERIOD_PLACEHOLDER with the computed period in ns.
+    Fill the placeholders of a synthesis template:
+      CLOCK_PERIOD_PLACEHOLDER           clock period in ns
+      TOP_MODULE_PLACEHOLDER             synthesis top
+      SYNTH_MODE_PLACEHOLDER             "fast" or "slow"
+      # SYNTH_DSE_OPTIONS_PLACEHOLDER    effort levels as Tcl variables
+      # SYNTH_PROFILE_PLACEHOLDER        strategy block ending in compile_ultra
     """
-    period_ns: float = round(1e9 / frequency_hz, 4)
-
-    if not template_path.exists():
-        raise FileNotFoundError(
-            f"TCL template not found: {template_path}\n"
-            "Create 'hardware/dc/synth_template.tcl' with placeholder "
-            "'CLOCK_PERIOD_PLACEHOLDER' in the create_clock command."
-        )
-
-    tcl_content = template_path.read_text(encoding="utf-8")
-    if "CLOCK_PERIOD_PLACEHOLDER" not in tcl_content:
+    if "CLOCK_PERIOD_PLACEHOLDER" not in template_text:
         raise ValueError(
             "TCL template does not contain 'CLOCK_PERIOD_PLACEHOLDER'. "
             "Cannot inject clock period dynamically."
         )
+    text = template_text.replace("CLOCK_PERIOD_PLACEHOLDER", str(period_ns))
+    text = text.replace("TOP_MODULE_PLACEHOLDER", top_module)
+    text = text.replace("SYNTH_MODE_PLACEHOLDER", synth_mode)
+    text = text.replace("# SYNTH_DSE_OPTIONS_PLACEHOLDER", _build_synth_dse_options_block(params))
+    text = text.replace("# SYNTH_PROFILE_PLACEHOLDER", _build_synth_strategy_block(params))
+    return text
 
-    patched = tcl_content.replace("CLOCK_PERIOD_PLACEHOLDER", str(period_ns))
-    output_path.parent.mkdir(parents=True, exist_ok=True)
-    output_path.write_text(patched, encoding="utf-8")
+
+def _sha256(text):
+    # type: (str) -> str
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
 # ── Entry Point ───────────────────────────────────────────────────────────────
 
-def translate(params: dict) -> None:
+def translate(params, out_dir=None):
+    # type: (dict, Optional[Union[str, Path]]) -> Dict[str, Any]
     """
-    Main translation function: params dict → SVH macros + patched TCL + TB macros.
+    params dict → config_macros.svh + synth_dse.tcl + tb_macros.svh.
 
-    Steps:
-      1. Derive RTL macros from HW parameters → config_macros.svh
-      2. Select template based on synth_mode (fast/slow) and patch clock period
-      3. Inject TOP_MODULE_PLACEHOLDER with top_module value ("core" or "hd_top")
-      4. Inject synthesis DSE options (syn_map_effort, syn_opt_effort, etc.)
-      5. Inject synthesis strategy block (based on synth_profile)
-      6. Apply -retime flag if enable_retime is 'true'
-      7. Write tb_macros.svh for LFSR-based testbenches (clock period only)
+    Everything is checked before the first file is written, so a refused job leaves
+    the files of the previous job untouched and writes none of its own.
+
+    Args:
+        out_dir: directory for the three files (default: see output_paths()).
+
+    Returns a JSON-serialisable dict:
+        macros                    the build macros and their values
+        params_without_rtl_effect parameters of this job that change neither RTL nor synthesis
+        params_not_applied        synthesis parameters that this flow cannot apply, with the reason
+        rtl_config_class          "reference" (the sizes of the original RTL) or "variant"
+        features_per_segment      features that the simulated program encodes into one word
+        clock_period_ns, synth_mode, top_module
+        header_sha256, tcl_sha256, tb_macros_sha256, tcl_template_sha256
+        generated_files           names of the files written
+
+    Raises ValueError (bad or refused parameters) or FileNotFoundError (no template).
     """
     macros = _derive_macros(params)
-    _write_svh(macros, SVH_OUTPUT)
+    config_class = classify_config(macros)
 
-    frequency_hz: float = float(params.get("frequency", 2e8))
-    synth_mode: str = str(params.get("synth_mode", "slow")).strip().lower()
-    top_module: str = str(params.get("top_module", "core")).strip().lower()
-    tcl_template = TCL_TEMPLATE_FAST if synth_mode == "fast" else TCL_TEMPLATE_SLOW
+    period_ns = _clock_period_ns(params)
+    synth_mode = str(params.get("synth_mode", "fast")).strip().lower()
+    if synth_mode not in VALID_SYNTH_MODES:
+        raise ValueError("synth_mode must be one of %s; got %r." % (", ".join(VALID_SYNTH_MODES), params.get("synth_mode")))
+    top_module = str(params.get("top_module", "hd_top")).strip()
+    if not _TOP_MODULE.match(top_module):
+        raise ValueError("top_module must be a module name; got %r." % params.get("top_module"))
 
-    _patch_tcl_clock(frequency_hz, tcl_template, TCL_OUTPUT)
-    _inject_top_module(TCL_OUTPUT, top_module)
-    _inject_synth_dse_options(TCL_OUTPUT, params)
-    _inject_synth_strategy(TCL_OUTPUT, params)
+    if not TCL_TEMPLATE.exists():
+        raise FileNotFoundError("TCL template not found: %s" % TCL_TEMPLATE)
+    template_text = TCL_TEMPLATE.read_text(encoding="utf-8")
 
-    _write_tb_macros(params, TB_MACROS_OUTPUT)
+    svh_text = _render_svh(macros)
+    tcl_text = _render_tcl(params, template_text, period_ns, top_module, synth_mode)
+    segment = features_per_segment(params)
+    tb_text = _render_tb_macros(period_ns, _integer(params, "num_classes") if "num_classes" in params else None, segment)
 
-    print(
-        "[json_to_svh] Written %s (%d macros, clock=%.3f ns, "
-        "synth_mode=%s, top_module=%s)" % (
-            SVH_OUTPUT.name, len(macros), 1e9 / frequency_hz,
-            synth_mode, top_module,
-        )
-    )
+    not_applied = {
+        "syn_map_effort": "compile_ultra has no mapping-effort option; Design Compiler rejects "
+                          "set_app_var compile_map_effort (CMD-104)",
+    }
+    for name in sorted(_OPTIONS_IGNORED_BY_TOOL):
+        if _is_true(params, name):
+            not_applied[name] = _OPTIONS_IGNORED_BY_TOOL[name]
+
+    paths = output_paths(out_dir)
+    for key, text in (("svh", svh_text), ("tcl", tcl_text), ("tb", tb_text)):
+        paths[key].parent.mkdir(parents=True, exist_ok=True)
+        paths[key].write_text(text, encoding="utf-8")
+
+    known = set(RTL_PARAMS) | set(PROGRAM_PARAMS) | set(FLOW_PARAMS)
+    return {
+        "macros": dict(macros),
+        "params_without_rtl_effect": sorted(name for name in params if name not in known),
+        "params_not_applied": not_applied,
+        "rtl_config_class": config_class,
+        "features_per_segment": segment,
+        "clock_period_ns": period_ns,
+        "synth_mode": synth_mode,
+        "top_module": top_module,
+        "header_sha256": _sha256(svh_text),
+        "tcl_sha256": _sha256(tcl_text),
+        "tb_macros_sha256": _sha256(tb_text),
+        "tcl_template_sha256": _sha256(template_text),
+        "generated_files": [paths[key].name for key in ("svh", "tcl", "tb")],
+        "default_output_paths": paths["svh"] == SVH_OUTPUT and paths["tcl"] == TCL_OUTPUT,
+    }
 
 
-def main() -> None:
+def main(argv=None):
+    # type: (Optional[List[str]]) -> None
+    parser = argparse.ArgumentParser(description="Translate DSE parameters (JSON on stdin) into the generated "
+                                                 "header, synthesis script and testbench header.")
+    parser.add_argument("--out-dir", default=None,
+                        help="write the three generated files here instead of the default paths "
+                             "(also: environment variable FSO_GEN_DIR)")
+    args = parser.parse_args(argv)
+
     raw = sys.stdin.read().strip()
     if not raw:
         print("ERROR: No JSON input on stdin.", file=sys.stderr)
@@ -492,14 +548,22 @@ def main() -> None:
     try:
         params = json.loads(raw)
     except json.JSONDecodeError as exc:
-        print(f"ERROR: Invalid JSON: {exc}", file=sys.stderr)
+        print("ERROR: Invalid JSON: %s" % exc, file=sys.stderr)
         sys.exit(1)
 
     try:
-        translate(params)
+        info = translate(params, out_dir=args.out_dir)
     except (ValueError, FileNotFoundError) as exc:
-        print(f"ERROR: {exc}", file=sys.stderr)
+        print("ERROR: %s" % exc, file=sys.stderr)
         sys.exit(1)
+
+    print(
+        "[json_to_svh] Written %s (%d macros, clock=%.3f ns, synth_mode=%s, top_module=%s, %s)" % (
+            ", ".join(info["generated_files"]), len(info["macros"]), info["clock_period_ns"],
+            info["synth_mode"], info["top_module"], info["rtl_config_class"],
+        )
+    )
+    print(INFO_PREFIX + json.dumps(info, sort_keys=True))
 
 
 if __name__ == "__main__":

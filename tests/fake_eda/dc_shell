@@ -3,31 +3,110 @@
 
 It checks that the generated TCL has no unfilled placeholder and writes made-up
 reports in Design Compiler's format, so the flow around the tool can be tested.
-FAKE_DC: "ok" (default), "violated" (negative slack) or "crash" (exit 1, no reports).
+Like the real tool it prints a log on stdout (the Makefile saves it as
+reports/dc_dse_run.log) and keeps writing reports after a link error.
+
+FAKE_DC selects the behaviour:
+  ok            (default) clean log, reports with positive slack
+  violated      negative slack
+  crash         exit 1, no reports
+  link_error    link errors in the log; reports are written
+  report_error  a clean log, but an `Error:` line inside the area report
+  silent        an empty log
+  hang          starts a child process that never ends (its id goes to reports/child.pid)
+FAKE_DC_LOG=<file> prints that file as the log instead of the built-in text.
+FAKE_DC_STATUS=<line> is written as the first line of reports/synth_status.txt
+  (default "STATUS=OK"), next to a reports/synth_summary.txt in the template's format.
+
+`make sim` calls the tool twice more, on the netlist it wrote:
+  netlist_sdf.tcl  writes reports/gate_sim_typ.sdf (one memory macro in it)
+  power_saif.tcl   needs reports/activity.saif; writes the activity-based power reports
 """
 import os
 import re
+import subprocess
 import sys
 from pathlib import Path
+
+BANNER = "                Version T-0000.00 for test\n"
+LATCH = "Warning:  x.sv:1: Netlist for always_comb block contains a latch. (ELAB-974)\n"
+# The link errors a Design Compiler log shows for a port of the wrong width.
+LINK_ERRORS = (
+    "Error: Width mismatch on port 'dout' of reference to 'block_a' in 'top'. (LINK-3)\n"
+    "Warning: Unable to resolve reference 'block_a' in 'top'. (LINK-5)\n"
+    "Error: Width mismatch on port 'din' of reference to 'block_b' in 'block_c'. (LINK-3)\n"
+    "Error: Unable to match ports of cell u_c/u_b ('block_b') to 'block_b_WIDTH32'. (LINK-25)\n"
+)
 
 mode = os.environ.get("FAKE_DC", "ok")
 if mode == "crash":
     sys.exit("fake dc_shell: simulated crash")
 
-tcl = Path(sys.argv[sys.argv.index("-f") + 1]).read_text(encoding="utf-8")
+if mode == "hang":
+    child = subprocess.Popen(["sleep", "300"])
+    Path("reports/child.pid.new").write_text(str(child.pid))
+    Path("reports/child.pid.new").rename("reports/child.pid")       # never seen half written
+    child.wait()
+
+script = Path(sys.argv[sys.argv.index("-f") + 1])
+tcl = script.read_text(encoding="utf-8")
 code = "\n".join(line for line in tcl.splitlines() if not line.lstrip().startswith("#"))
 if "PLACEHOLDER" in code:
     sys.exit("fake dc_shell: unfilled placeholder in the TCL script")
+
+config = Path("flow_config.tcl").read_text(encoding="utf-8")   # the working directory is the hardware project
+
+if script.name in ("netlist_sdf.tcl", "power_saif.tcl"):
+    # Steps of `make sim` on the netlist of the last synthesis.
+    if not (script.parent / "netlist_setup.tcl").exists():
+        sys.exit("fake dc_shell: netlist_setup.tcl is missing next to " + script.name)
+    if not Path("reports/synth_netlist.v").exists():
+        sys.exit("fake dc_shell: reports/synth_netlist.v not found")
+    if not re.fullmatch(r"[0-9.]+", os.environ.get("CLK_PERIOD_NS", "")):
+        sys.exit("fake dc_shell: CLK_PERIOD_NS is not a number: %r" % os.environ.get("CLK_PERIOD_NS"))
+    if not os.environ.get("SIM_TOP"):
+        sys.exit("fake dc_shell: SIM_TOP is not set")
+    sys.stdout.write(BANNER)
+    if script.name == "netlist_sdf.tcl":
+        Path("reports/gate_sim_typ.sdf").write_text(
+            '(DELAYFILE\n (CELL\n  (CELLTYPE "FF1")\n  (INSTANCE state_reg_0_)\n )\n'
+            ' (CELL\n  (CELLTYPE "XX1N00ABC256X32M4DEF")\n  (INSTANCE u_mem/u_macro)\n )\n)\n')
+    else:
+        if not Path("reports/activity.saif").exists():
+            sys.exit("fake dc_shell: reports/activity.saif not found")
+        Path("reports/report_power_saif.rpt").write_text(
+            "Operating Conditions: typical   Library: fake_typical\n"
+            "  Total Dynamic Power    =   8.0000 mW  (100%)\n  Cell Leakage Power     =   20.0000 uW\n")
+        Path("reports/report_power_saif_hier.rpt").write_text("top   1.0   7.0   2.0e+04   8.02   100.0\n")
+        Path("reports/report_saif.rpt").write_text(
+            " Nets         90(90.00%)   0(0.00%)   10(10.00%)   100\n"
+            " Pins         300(100.00%)   0(0.00%)   0(0.00%)   300\n")
+    sys.exit(0)
+
+if os.environ.get("FAKE_DC_LOG"):
+    sys.stdout.write(Path(os.environ["FAKE_DC_LOG"]).read_text(encoding="utf-8"))
+elif mode == "link_error":
+    sys.stdout.write(BANNER + LINK_ERRORS + LATCH)
+elif mode != "silent":
+    sys.stdout.write(BANNER + LATCH)
 
 period = float(re.search(r"create_clock -period ([0-9.]+)", code).group(1))
 header = Path("verilog/include/config_macros.svh").read_text(encoding="utf-8")
 length = int(re.search(r"`define HV_LENGTH (\d+)", header).group(1))
 slack = "slack (VIOLATED)   -0.25" if mode == "violated" else "slack (MET)   0.50"
+area_error = LINK_ERRORS if mode == "report_error" else ""
 
 reports = Path("reports")
-(reports / "report_area.rpt").write_text(f"Total cell area:   {length}.5\n")
+(reports / "report_area.rpt").write_text(f"{area_error}Total cell area:   {length}.5\n")
 (reports / "report_timing.rpt").write_text(
-    f"  clock clk (rise edge)   0.0000   0.0000\n  clock clk (rise edge)   {period}   {period}\n  {slack}\n")
+    f"  Path Group: clk\n  clock clk (rise edge)   0.0000   0.0000\n  clock clk (rise edge)   {period}   {period}\n  {slack}\n")
 (reports / "report_power.rpt").write_text(
+    "Operating Conditions: slow   Library: fake_slow\n"
     "  Total Dynamic Power    =   2.5000 mW\n  Cell Leakage Power     =   500.0000 uW\n")
-(reports / "synth_netlist.v").write_text("// written by the fake dc_shell\n")
+(reports / "link_check.rpt").write_text(
+    "allowed_black_boxes=%s\n" % ",".join(re.search(r"set fso_allowed_black_boxes \{(.*)\}", config).group(1).split()))
+(reports / "synth_status.txt").write_text(os.environ.get("FAKE_DC_STATUS", "STATUS=OK") + "\n")
+(reports / "synth_summary.txt").write_text(
+    "status=OK\ncorner=ss\noperating_condition=slow\nwns_ns=0.50\nunconstrained_endpoints=133\n"
+    "hold_violating_paths=256\ncritical_path_start=u_block/secret_reg_4_/CP\nunresolved_references=\n")
+(reports / "synth_netlist.v").write_text(f"// written by the fake dc_shell for HV_LENGTH {length}\n")

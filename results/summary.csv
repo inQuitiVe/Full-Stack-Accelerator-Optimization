@@ -1,21 +1,21 @@
-run,group,hd_dim,inner_dim,reram_size,out_channels_1,kernel_size_1,out_channels_2,kernel_size_2,frequency_mhz,synthesis_flags,accuracy,area_um2,slack_ns,dynamic_power_mw,cycles,latency_us,energy_uj
-1,EDA,2048,1024,128,8,5,16,3,200,low,0.8342,317838,1.12,183.1,2398,11.99,2.196
-2,EDA,2048,1024,128,8,5,16,3,200,high enable_retime compile_timing_high_effort,0.8342,318773,1.12,183.3,2398,11.99,2.198
-3,EDA,2048,1024,128,8,5,16,3,200,medium enable_clock_gating compile_ultra_gate_clock enable_leakage_optimization enable_dynamic_optimization,0.8342,316191,0.24,190.0,2398,11.99,2.278
-4,EDA,2048,1024,128,8,5,16,3,200,medium max_area_ignore_tns compile_area_high_effort dp_smartgen_strategy=area,0.8342,317838,1.12,183.1,2398,11.99,2.196
-5,EDA,2048,1024,128,8,5,16,3,200,high enable_clock_gating enable_retime compile_timing_high_effort enable_leakage_optimization enable_dynamic_optimization dp_smartgen_strategy=timing,0.8342,316216,0.24,176.5,2398,11.99,2.116
-6,ARCH,2048,1024,128,4,3,8,3,200,medium,0.9421,317838,1.12,183.1,2398,11.99,2.196
-7,ARCH,2048,1024,256,16,7,32,5,200,medium,0.8934,317834,1.12,183.2,2398,11.99,2.197
-8,ARCH,4096,1024,128,4,3,8,3,200,medium,0.8478,393087,1.03,27.1,2638,13.19,0.358
-9,ARCH,4096,1024,256,16,7,32,7,200,medium,0.8289,393104,1.03,27.2,2638,13.19,0.358
-10,ARCH,4096,1024,128,16,3,8,7,200,medium,0.8606,393087,1.03,27.1,2638,13.19,0.358
-11,INNER,2048,1024,128,8,5,16,3,200,medium,0.8342,317838,1.12,183.1,2398,11.99,2.196
-12,INNER,2048,2048,128,8,5,16,3,200,medium,0.9327,217272,1.13,170.9,2478,12.39,2.118
-13,INNER,2048,4096,128,8,5,16,3,200,medium,0.8631,217272,1.13,170.9,2650,13.25,2.265
-16,ARCH_EXT,2048,1024,128,4,3,8,3,200,high enable_retime,0.9421,318773,1.12,183.3,2398,11.99,2.198
-17,ARCH_EXT,4096,1024,256,16,7,32,7,250,low,0.8292,393083,0.05,34.0,2638,10.55,0.358
-18,ARCH_EXT,4096,1024,256,16,7,32,7,300,high enable_retime compile_timing_high_effort,0.8290,393715,0.00,40.8,2638,8.78,0.359
-33,FREQ,2048,1024,128,8,5,16,3,225,medium,0.8342,317836,0.61,206.0,2398,10.65,2.193
-34,FREQ,2048,1024,128,8,5,16,3,250,medium,0.8346,317711,0.26,228.9,2398,9.59,2.195
-35,FREQ,2048,1024,128,8,5,16,3,275,medium,0.8345,317718,0.02,251.8,2398,8.73,2.198
-36,FREQ,2048,1024,128,8,5,16,3,300,medium,0.8343,320705,0.00,274.9,2398,7.99,2.195
+run,group,hd_dim,inner_dim,reram_size,out_channels_1,kernel_size_1,out_channels_2,kernel_size_2,frequency_mhz,synthesis_flags,accuracy,area_um2,slack_ns,dynamic_power_mw,cycles,latency_us,energy_uj,record_status,netlist
+1,EDA,2048,1024,128,8,5,16,3,200,low,0.8342,317838,1.12,183.1,2398,,,legacy: unverified,unresolved cells
+2,EDA,2048,1024,128,8,5,16,3,200,high enable_retime compile_timing_high_effort,0.8342,318773,1.12,183.3,2398,,,legacy: unverified,unresolved cells
+3,EDA,2048,1024,128,8,5,16,3,200,medium enable_clock_gating compile_ultra_gate_clock enable_leakage_optimization enable_dynamic_optimization,0.8342,316191,0.24,190.0,2398,,,legacy: unverified,unresolved cells
+4,EDA,2048,1024,128,8,5,16,3,200,medium max_area_ignore_tns compile_area_high_effort dp_smartgen_strategy=area,0.8342,317838,1.12,183.1,2398,,,legacy: unverified,unresolved cells
+5,EDA,2048,1024,128,8,5,16,3,200,high enable_clock_gating enable_retime compile_timing_high_effort enable_leakage_optimization enable_dynamic_optimization dp_smartgen_strategy=timing,0.8342,316216,0.24,176.5,2398,,,legacy: unverified,unresolved cells
+6,ARCH,2048,1024,128,4,3,8,3,200,medium,0.9421,317838,1.12,183.1,2398,,,legacy: unverified,unresolved cells
+7,ARCH,2048,1024,256,16,7,32,5,200,medium,0.8934,317834,1.12,183.2,2398,,,legacy: unverified,unresolved cells
+8,ARCH,4096,1024,128,4,3,8,3,200,medium,0.8478,393087,1.03,27.1,2638,,,legacy: unverified,complete
+9,ARCH,4096,1024,256,16,7,32,7,200,medium,0.8289,393104,1.03,27.2,2638,,,legacy: unverified,complete
+10,ARCH,4096,1024,128,16,3,8,7,200,medium,0.8606,393087,1.03,27.1,2638,,,legacy: unverified,complete
+11,INNER,2048,1024,128,8,5,16,3,200,medium,0.8342,317838,1.12,183.1,2398,,,legacy: unverified,unresolved cells
+12,INNER,2048,2048,128,8,5,16,3,200,medium,0.9327,217272,1.13,170.9,2478,,,legacy: unverified,unresolved cells
+13,INNER,2048,4096,128,8,5,16,3,200,medium,0.8631,217272,1.13,170.9,2650,,,legacy: unverified,unresolved cells
+16,ARCH_EXT,2048,1024,128,4,3,8,3,200,high enable_retime,0.9421,318773,1.12,183.3,2398,,,legacy: unverified,unresolved cells
+17,ARCH_EXT,4096,1024,256,16,7,32,7,250,low,0.8292,393083,0.05,34.0,2638,,,legacy: unverified,complete
+18,ARCH_EXT,4096,1024,256,16,7,32,7,300,high enable_retime compile_timing_high_effort,0.8290,393715,0.00,40.8,2638,,,legacy: unverified,complete
+33,FREQ,2048,1024,128,8,5,16,3,225,medium,0.8342,317836,0.61,206.0,2398,,,legacy: unverified,unresolved cells
+34,FREQ,2048,1024,128,8,5,16,3,250,medium,0.8346,317711,0.26,228.9,2398,,,legacy: unverified,unresolved cells
+35,FREQ,2048,1024,128,8,5,16,3,275,medium,0.8345,317718,0.02,251.8,2398,,,legacy: unverified,unresolved cells
+36,FREQ,2048,1024,128,8,5,16,3,300,medium,0.8343,320705,0.00,274.9,2398,,,legacy: unverified,unresolved cells

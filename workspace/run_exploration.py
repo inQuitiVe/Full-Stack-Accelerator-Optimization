@@ -1,32 +1,19 @@
 """
-run_exploration.py — Entry point for the Full-Stack DSE Framework.
+run_exploration.py — multi-objective exploration of the search space in conf/params_prop/.
 
-Usage (from workspace/ directory):
-  python3 run_exploration.py                           # Path 1 only (software simulation)
-  python3 run_exploration.py --path2                   # Path 1 + Path 2 (EDA synthesis)
-  python3 run_exploration.py --path2 --path3           # Path 1 + Path 2 + Path 3 (gate-level sim)
-  python3 run_exploration.py --path2 --path3 --top-module hd_top  # Fast scope (hd_top only)
-  python3 run_exploration.py --path2 --eda-host <server> --eda-port 5000
+  python3 run_exploration.py                            # software model
+  python3 run_exploration.py --path2 --eda-host HOST    # accuracy, and area of the synthesized HD core
+  python3 run_exploration.py --path3 --eda-host HOST    # accuracy, and area, latency and energy of the HD core
 
-Usage (from repo root):
-  python3 workspace/run_exploration.py
-  python3 workspace/run_exploration.py --path2
-
-Note: Use python3 (not ./run_exploration.py) to avoid CRLF line-ending issues
-      when workspace is mounted from Windows into Docker.
-
-Path 3 notes:
-  - Path 3 runs LFSR-based gate-level simulation (VCS) + PtPX power analysis.
-  - No hex data transfer required; the testbench generates its own LFSR patterns.
-  - Path 3 is ONLY triggered if Path 2 timing is met (Gate 2 must pass).
-  - --top-module selects the simulation scope: 'core' (full wrapper) or 'hd_top' (HD core only).
-
-This script bootstraps the Hydra config system, then delegates to bo_engine.run_bo().
+--path3 contains the synthesis of --path2. The objectives of each mode are listed in
+dse_framework/core_algorithm/bo_engine.py. Settings are Hydra overrides, for example
+optimization.num_epochs=20. The result goes to dse_results.json in the Hydra output folder.
 """
 
 from __future__ import annotations
 
 import argparse
+import json
 import logging
 import os
 import sys
@@ -61,20 +48,17 @@ def _parse_args():
     parser.add_argument(
         "--path2",
         action="store_true",
-        help="Enable Path 2 hardware synthesis via EDA Server",
+        help="Synthesize every design on the EDA server",
     )
     parser.add_argument(
         "--path3",
         action="store_true",
-        help="Enable Path 3 gate-level simulation (VCS + PtPX) via EDA Server. Requires --path2.",
+        help="Synthesize every design and simulate its netlist on the EDA server",
     )
     parser.add_argument(
         "--top-module",
-        type=str,
-        default="core",
-        choices=["core", "hd_top"],
-        help="Synthesis and simulation scope: 'core' (full wrapper) or 'hd_top' (HD core only). "
-             "Applies to both Path 2 (TCL elaboration) and Path 3 (testbench selection).",
+        default="hd_top",
+        help="top module to synthesize (default: hd_top); the hardware project defines which exist",
     )
     parser.add_argument(
         "--eda-host",
@@ -100,17 +84,17 @@ _CLI_ARGS = _parse_args()
 
 @hydra.main(version_base=None, config_path="conf", config_name="config")
 def main(cfg: DictConfig) -> None:
+    from dse_framework.core_algorithm.bo_engine import evaluation_mode, run_bo
+    from dse_framework.provenance import run_provenance
+
     args = _CLI_ARGS
 
     logger.info("=" * 60)
     logger.info("Full-Stack Accelerator DSE Framework")
-    logger.info(f"  Path 2 (EDA Synth):  {'ENABLED' if args.path2 else 'DISABLED'}")
-    logger.info(f"  Path 3 (Gate-Level): {'ENABLED' if args.path3 else 'DISABLED'}")
+    logger.info(f"  Evaluation: {evaluation_mode(args.path2, args.path3)}")
     if args.path2 or args.path3:
         logger.info(f"  Top Module:   {args.top_module}")
         logger.info(f"  EDA Server:   {args.eda_host}:{args.eda_port}")
-    if args.path3 and not args.path2:
-        logger.warning("  WARNING: --path3 requires --path2. Path 3 will not run.")
     logger.info("=" * 60)
 
     # Suppress noisy third-party loggers; keep our framework at INFO for key messages
@@ -118,41 +102,38 @@ def main(cfg: DictConfig) -> None:
     for _name in ("run_exploration", "dse_framework"):
         logging.getLogger(_name).setLevel(logging.INFO)
 
-    from dse_framework.core_algorithm.bo_engine import run_bo
+    data_args, training_args, hardware_args = (
+        OmegaConf.to_container(cfg[section], resolve=True) for section in ("data", "training", "hardware"))
+    meta = {
+        "provenance": run_provenance(os.path.dirname(_WORKSPACE), {
+            "seed": int(cfg["seed"]), "data": data_args, "training": training_args, "hardware": hardware_args}),
+        "optimization": OmegaConf.to_container(cfg["optimization"], resolve=True),
+        "evaluation": evaluation_mode(args.path2, args.path3),
+        "top_module": args.top_module,
+        "units": "the unit is the suffix of each field name: _uj, _us, _ns, _mm2, _um2, _mw",
+    }
+    output_file = os.path.join(os.getcwd(), "dse_results.json")
+
+    def save(history) -> None:
+        """Rewrite the result file; called after every trial."""
+        with open(output_file + ".tmp", "w", encoding="utf-8") as f:
+            json.dump({"meta": meta, **history}, f, indent=2)
+        os.replace(output_file + ".tmp", output_file)
 
     history = run_bo(
         args=cfg,
-        data_args=OmegaConf.to_container(cfg["data"], resolve=True),
-        training_args=OmegaConf.to_container(cfg["training"], resolve=True),
-        hardware_args=OmegaConf.to_container(cfg["hardware"], resolve=True),
+        data_args=data_args,
+        training_args=training_args,
+        hardware_args=hardware_args,
         cwd=_HDNN_ROOT,
         use_path2=args.path2,
-        use_path3=args.path3 and args.path2,  # Path 3 requires Path 2
+        use_path3=args.path3,
         top_module=args.top_module,
         eda_host=args.eda_host,
         eda_port=args.eda_port,
+        save_fn=save,
     )
-
-    # Dump results — include all history keys (param as list of dicts, None stays null)
-    import json
-
-    def _serialize_value(v):
-        """Convert a history list to JSON-serialisable form."""
-        if not v:
-            return v
-        first = v[0]
-        if isinstance(first, dict):
-            return v  # param dicts — keep as-is
-        return v  # numeric / None — json.dump handles these natively
-
-    output_file = os.path.join(os.getcwd(), "dse_results.json")
-    with open(output_file, "w") as f:
-        json.dump(
-            {k: _serialize_value(v) for k, v in history.items()},
-            f,
-            indent=2,
-        )
-    logger.info(f"Results saved to: {output_file}")
+    logger.info(f"{len(history['param'])} designs evaluated, {len(history['failed'])} failed: {output_file}")
 
 
 if __name__ == "__main__":
