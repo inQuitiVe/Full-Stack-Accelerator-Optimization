@@ -105,7 +105,7 @@ class ServerFlow(unittest.TestCase):
         # Power with the simulated activity is kept beside the synthesis estimate, not instead of it.
         self.assert_metrics(result["metrics"], {
             "power_source": "saif", "sim_dynamic_power_mw": 8.0, "sim_leakage_power_mw": 0.02,
-            "saif_window_cycles": 1004.0, "saif_annotated_nets_pct": 90.0, "saif_annotated_pins_pct": 100.0})
+            "saif_window_cycles": 1004.0, "saif_annotated_nets_pct": 99.5, "saif_annotated_pins_pct": 100.0})
         self.assertNotIn("energy_per_inference_nj", result["metrics"])   # no clock period in the log
         self.assertEqual((self.reports / "initreg.cfg").read_text().splitlines(), [
             "defaultvalue x", "tree tb_top.dut 0 0", "instance tb_top.dut.u_mem.u_macro x"])
@@ -120,6 +120,19 @@ class ServerFlow(unittest.TestCase):
         self.assert_metrics(result["metrics"], {"clock_period_ns": 5.0, "sim_clock_period_ns": 5.0})
         # (8.0 + 0.02) mW x 1000 cycles x 5 ns
         self.assertAlmostEqual(result["metrics"]["energy_per_inference_nj"], 40.1, places=6)
+
+    def test_power_without_the_simulated_activity_is_refused(self):
+        """Design Compiler reports a power from its default activity when it finds no net in the activity file."""
+        for mode, text in (("unmatched", "0.00% of the nets"), ("partial", "50.00% of the nets"),
+                           ("uncounted", "report_saif.rpt")):
+            with self.subTest(mode=mode):
+                self.start(FAKE_VCS="clock", FAKE_SAIF=mode)
+                self.assertEqual(self.run_job(PARAMS)["status"], "success")
+                result = self.run_job(PARAMS, path3=True)
+                self.assertEqual(result["status"], "error", result)
+                self.assertIn(text, result["reason"])
+                self.assertNotIn("energy_per_inference_nj", result["metrics"])
+                self.assertEqual(result["metrics"]["area_um2"], 2048.5)      # the synthesis result stays
 
     def test_wrong_prediction_fails_the_job(self):
         """VCS exits 0 after $fatal: the verdict is in the log."""

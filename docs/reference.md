@@ -81,7 +81,7 @@ ssh -N -L 5000:127.0.0.1:5000 <user>@<server>
 
 ## Result records
 
-`run_experiments.py` writes `{"meta": {...}, "results": [...]}` with one record per design. `schema_version` is 3.
+`run_experiments.py` writes `{"meta": {...}, "results": [...]}` with one record per design. `schema_version` is 3. `--resume` continues such a file, and refuses it if its results were made with other paths or, for Path 1, another seed or other settings of the software model.
 
 | Field | Content |
 | :--- | :--- |
@@ -154,7 +154,7 @@ Timing checks are off, because a netlist without clock tree and wires would not 
 
 It holds for *s* up to 32. `report/lib/numbers.py` checks it against every simulated design.
 
-**Power.** The testbench records the switching activity of that inference. Design Compiler reads it and reports the power at the typical corner, whatever corner the synthesis used. Energy per inference is (dynamic + leakage power) × cycles × clock period. It contains neither clock tree and wires nor the loading of weights and class vectors.
+**Power.** The testbench records the switching activity of that inference. Design Compiler reads it and reports the power at the typical corner, whatever corner the synthesis used. The job fails if less than 99% of the nets or pins have this activity, because the tool would fill the rest with its default. Energy per inference is (dynamic + leakage power) × cycles × clock period. It contains neither clock tree and wires nor the loading of weights and class vectors.
 
 ### By hand
 

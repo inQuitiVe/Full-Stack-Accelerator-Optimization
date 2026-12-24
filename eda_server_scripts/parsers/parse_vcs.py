@@ -5,7 +5,7 @@ activity-based power report.
 Files read in `reports_dir/`:
   vcs_simulation.log     stdout of ./simv (written by `make sim`)
   report_power_saif.rpt  optional: Design Compiler report_power after read_saif
-  report_saif.rpt        optional: Design Compiler report_saif (annotation coverage)
+  report_saif.rpt        with report_power_saif.rpt: Design Compiler report_saif (annotation coverage)
 
 Lines of the testbench that are parsed (docs/hardware_interface.md):
   TB_CONFIG hv_length=4096 hv_seg_width=64 hv_words=64 classes=10 ... clk_period_ns=5.000
@@ -45,7 +45,7 @@ When report_power_saif.rpt exists:
 
 A log that reports a failure is an error, not a result: TB_RESULT: FAIL, no
 TB_RESULT line, a TB_ERROR line, a timeout or watchdog message, or cycle parts that
-do not add up raise ValueError.
+do not add up raise ValueError. So does a power report without the simulated activity.
 """
 
 import re
@@ -173,6 +173,12 @@ def _power_mw(label: str, report_text: str) -> Optional[float]:
     return float(match.group(1)) * _POWER_UNITS_TO_MW[match.group(2)]
 
 
+# A net without simulated activity gets the tool's default activity, and the report does not say so.
+# The simulated netlist is the reported one, so nearly every net and pin must be found. The limit is
+# high because the activity file of another design still matched 97% of the nets, at twice the power.
+MIN_ANNOTATED_PCT = 99.0
+
+
 def _parse_saif_power(reports_path: Path, metrics: Dict[str, Any]) -> Dict[str, Any]:
     """Power of the netlist with the simulated activity annotated (Design Compiler report_power)."""
     report = reports_path / "report_power_saif.rpt"
@@ -196,15 +202,20 @@ def _parse_saif_power(reports_path: Path, metrics: Dict[str, Any]) -> Dict[str, 
         power["energy_per_inference_nj"] = (
             (dynamic + leakage) * metrics["execution_cycles"] * metrics["clock_period_ns"] / 1000.0
         )
+    # report_saif -hier:  " Nets   144864(100.00%)   0(0.00%)   0(0.00%)   144864"
+    # first percentage = objects whose activity was read from the SAIF file
     coverage = reports_path / "report_saif.rpt"
-    if coverage.exists():
-        # report_saif -hier:  " Nets   144864(100.00%)   0(0.00%)   0(0.00%)   144864"
-        # first percentage = objects whose activity was read from the SAIF file
-        text = coverage.read_text(encoding="utf-8", errors="replace")
-        for kind in ("Nets", "Pins"):
-            row = re.search(r"^\s*%s\s+\d+\(\s*([0-9.]+)%%\)" % kind, text, re.MULTILINE)
-            if row:
-                power["saif_annotated_%s_pct" % kind.lower()] = float(row.group(1))
+    text = coverage.read_text(encoding="utf-8", errors="replace") if coverage.exists() else ""
+    for kind in ("nets", "pins"):
+        row = re.search(r"^\s*%s\s+\d+\(\s*([0-9.]+)%%\)" % kind, text, re.MULTILINE | re.IGNORECASE)
+        if row is None:
+            raise ValueError("%s does not say how many %s have simulated activity, so the power is not used."
+                             % (coverage.name, kind))
+        annotated = float(row.group(1))
+        if annotated < MIN_ANNOTATED_PCT:
+            raise ValueError("Only %.2f%% of the %s have simulated activity (%g%% needed), so the power is not used."
+                             % (annotated, kind, MIN_ANNOTATED_PCT))
+        power["saif_annotated_%s_pct" % kind] = annotated
     return power
 
 
@@ -214,7 +225,8 @@ def parse_vcs_reports(reports_dir: str) -> Dict[str, Any]:
 
     Raises:
         FileNotFoundError: vcs_simulation.log is missing.
-        ValueError:        the log reports a failure, has no cycle count, or its parts do not add up.
+        ValueError:        the log reports a failure, has no cycle count, or its parts do not add up,
+                           or the power report does not rest on the simulated activity.
     """
     reports_path = Path(reports_dir)
     vcs_log = reports_path / "vcs_simulation.log"
