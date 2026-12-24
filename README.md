@@ -76,7 +76,7 @@ The client is `workspace/run_experiments.py` for a fixed list of designs and `wo
 | Every reported build | Gate-level simulation checks the predicted class and its distance margin, the gap to the second-nearest class | 38 pass. 3 miss timing and are not simulated |
 | Cycle count | One [formula](docs/reference.md) for all builds | Within one cycle of the simulation of every reported build |
 | Client to server | Three jobs over the network with the real tools: an illegal one, the reference, the smallest build | Refused with the reason, and two results equal to those of the same jobs run on the server directly |
-| Flow code | 133 unit tests with fake Design Compiler and VCS | Pass (`python3 -m unittest discover -s tests`) |
+| Flow code | 138 unit tests with fake Design Compiler and VCS | Pass (`python3 -m unittest discover -s tests`) |
 
 **Not covered.** The numbers are before layout: no clock tree, no wires, hold not fixed. Without clock gating, slack leaves out 122 to 199 endpoints at and behind the latches of the controller, which the original RTL has as well. Power is for one stimulus with ten classes. The chip-level top with the CNN front end was not evaluated. The Bayesian optimizer was tested with a stand-in evaluator, and no result here comes from it.
 
