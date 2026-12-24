@@ -2,166 +2,129 @@
 
 [![CI](https://github.com/inQuitiVe/Full-Stack-Accelerator-Optimization/actions/workflows/ci.yml/badge.svg)](https://github.com/inQuitiVe/Full-Stack-Accelerator-Optimization/actions/workflows/ci.yml)
 
-Judging one accelerator design takes a software model, a synthesis tool and a gate-level simulator. This project runs all three automatically from one set of parameters and returns accuracy, area, timing and power.
+**Why it is needed.** An accelerator core is usually written for one size, and a task rarely needs all of it. HDnn-PIM classifies by comparing long binary vectors (hyperdimensional computing, HD), and its HD core has distance counters for 128 classes (class slots) and a training unit. For a 10-class task that only runs inference, 47% of the area and 45% of the energy buy nothing. Finding this out takes measured numbers for many builds, from tools that report an area even when half of the circuit did not link.
 
-The test case is HDnn-PIM, a neural-network accelerator that classifies by comparing very long vectors (hyperdimensional computing, HD) and computes partly inside resistive memory (RRAM).
+**What I contributed.** A parameterized HD core in which builds of the same vector length compute the same vectors, and a flow that takes one parameter set to accuracy, area, timing, cycles and power. The flow returns an area only if the netlist links, and cycles, power and energy only if it also meets timing and predicts the right class in gate-level simulation. With it I measured 41 builds, from 0.086 to 0.393 mm² and from 50 to 848 nJ per inference.
+
+![Area and energy of the HD core when one capacity is reduced](report/figures/fig2_sizing.png)
 
 ## At a glance
 
-| Property | Value |
-|---|---|
-| Flow | PyTorch + CiMLoop (a model of in-memory computing), then Synopsys Design Compiler, then Synopsys VCS |
-| Search space | Model, hardware size, clock frequency and synthesis options in one parameter set |
-| Recorded runs | 36 runs of 20 different designs in TSMC 40 nm, 9.1 hours in total |
-| Main result | 300 MHz meets timing with 0.9% more area than 200 MHz, but with zero slack |
-| Tests | 8 flow tests with fake EDA tools and 1 unit test, run in CI |
+| HD core, 200 MHz | Reference (32 adder trees of 8 inputs, 4,096 bits, 128 class slots, training) | Sized for 10 classes, inference only | Also 1,024 bits, 8 trees of 4 inputs |
+|---|---|---|---|
+| Area | 0.393 mm² | 0.208 mm² | 0.086 mm² |
+| Energy per inference | 281 nJ | 155 nJ | 79 nJ |
+| Cycles per inference | 1,711 | 1,711 | 2,115 |
+| What it costs | | Nothing for this task | About 1 point of MNIST accuracy |
+
+Design Compiler L-2016.03-SP1 and VCS L-2016.06, TSMC 40 nm ULP, before layout. Area at the slow corner (0.99 V, 125 °C), power at the typical corner (1.1 V, 25 °C) from the switching activity of one simulated inference of 512 features.
+
+This repository holds the client and the server scripts. RTL, testbenches and library files are unpublished and stay on the lab server.
 
 ```mermaid
 flowchart TB
     subgraph client [Client]
         direction LR
-        cfg["Parameters"] --> p1["Path 1<br/>PyTorch + CiMLoop"]
+        cfg["One parameter set"] --> p1["Path 1<br/>PyTorch + CiMLoop"]
         p1 --> g1{"Accuracy<br/>high enough?"}
     end
     subgraph server [EDA server]
         direction LR
-        gen["Generate Verilog header<br/>and scripts"] --> dc["Path 2<br/>Design Compiler"]
-        dc --> g2{"Timing<br/>met?"}
-        g2 -->|yes| vcs["Path 3<br/>VCS"]
+        gen["Header and<br/>synthesis script"] --> dc["Path 2<br/>Design Compiler"]
+        dc --> g2{"Linked, and<br/>timing met?"}
+        g2 -->|yes| vcs["Path 3<br/>VCS, then power<br/>from its activity"]
+        vcs --> g3{"Prediction<br/>correct?"}
     end
     client -->|"yes: JSON job"| server
-    server -->|"JSON metrics"| out["Area, timing, power, cycles"]
+    server -->|"JSON reply"| out["Area, slack, cycles, power"]
 ```
 
 ## What I did
 
 | Stage | Work | Where |
 |---|---|---|
-| Exploration | Compared ways to drive licensed tools from a remote client | [Design exploration](#design-exploration) |
-| Architecture | Three evaluation steps, each run only if the previous one passes | `workspace/dse_framework/` |
-| Design | Client, job server, Verilog header and script generator, report parsers | `workspace/`, `eda_server_scripts/` |
-| Verification | Testbenches that generate their own input for the netlist (kept with the RTL, not in this repository), flow tests with fake tools | `tests/` |
-| Experiments | Swept clock frequency and synthesis options, sampled hardware sizes | `results/` |
+| Architecture | One parameter set, three evaluation stages, each run only if the previous one passes | `workspace/dse_framework/` |
+| RTL | Six build parameters in the HD core, which had been written for one size | On the lab server, [parameter table](docs/reference.md#parameters) |
+| Flow | Job server, header and script generator, one synthesis script, report parsers | `eda_server_scripts/` |
+| Verification | Bit-exact check of the parameterized core, self-checking gate-level simulation, unit tests with fake tools | [Verification](#verification), `tests/` |
+| Experiments | 41 builds, encoder accuracy, seed study | [`results/`](results/README.md) |
+| Audit | Traced the first campaign to its logs and replaced its numbers | [Corrections](docs/reference.md#corrections) |
 
 ## Design exploration
 
 | Question | Options | Choice and reason |
 |---|---|---|
-| Where do the tools run? | Client or server | Server, because the tools are licensed only there |
-| What comes back? | Full reports or parsed numbers | Parsed numbers, so no large report leaves the server |
-| How does the client wait? | Open connection or polling | Polling, because Path 2 took 2 to 8 minutes per design |
-| What drives the simulation? | Model data or pseudo-random data | Pseudo-random data generated on the server, so no test data is sent per job |
-| How are synthesis options set? | Named profiles or separate flags | Separate flags, which gives more combinations to explore |
-| What is synthesized? | Full chip or the HD core | The HD core, because it holds the tunable logic and synthesizes faster |
+| What may a build change? | The encoding function, or only the hardware that computes it | Only the hardware. Accuracy then depends on the vector length alone, and a smaller build needs no retraining |
+| How are the paths combined? | One total, or separate results | Separate. Path 1 models the full system with a search in resistive memory (RRAM), Paths 2 and 3 measure the HD core with its own search. A sum would count the search twice |
+| What if a check fails? | Report with a warning, or no number | The reason, and no cycles, power or energy |
+| How does the server know the hardware? | File names in the scripts, or a description beside the hardware | A description: [two files](docs/hardware_interface.md) in the hardware project |
 
 ## Architecture
 
-Each step runs only if the previous one passes, so a design that fails early skips the later tools.
+1. **Path 1, software model.** Trains and tests the network in PyTorch. CiMLoop and Timeloop estimate the full system.
+2. **Path 2, synthesis.** The server writes the parameters into a header and a synthesis script and runs Design Compiler.
+3. **Path 3, gate-level simulation.** VCS runs one inference on the netlist with its delays and checks the prediction. Design Compiler computes power from the activity of that inference.
 
-1. **Path 1, software.** Trains and tests the model in PyTorch and estimates the RRAM with CiMLoop. A design below the accuracy limit stops here.
-2. **Path 2, synthesis.** The server writes the parameters into a Verilog header and a synthesis script, and runs Design Compiler. A design that misses timing stops here.
-3. **Path 3, gate-level simulation.** VCS simulates the synthesized netlist and reports the cycle count.
-
-An average recorded run took 11 minutes for Path 1, 4 minutes for Path 2 and 32 seconds for Path 3. All 36 runs passed both checks, so the early stops were never used.
-
-## Design
-
-**Parameter translation** (`eda_server_scripts/json_to_svh.py`). Many parameter sets do not give valid hardware. The generator rejects them before synthesis, for example a vector length above the hardware limit of 8191.
-
-**Job server** (`eda_server_scripts/eda_server.py`). One worker runs jobs in order, because there is one synthesis license. A failed tool run returns an error and never the previous design's numbers.
-
-**Combined metrics** (`workspace/dse_framework/evaluators/path2_hardware.py`). The RRAM has no RTL. Its CiMLoop estimate is added to the synthesized logic.
-
-The server protocol, all parameters and the formulas are in [docs/reference.md](docs/reference.md).
+The client is `workspace/run_experiments.py` for a fixed list of designs and `workspace/run_exploration.py` for Bayesian optimization. The server is `eda_server_scripts/eda_server.py`. It runs one job at a time and returns numbers with digests of the parameters, scripts and netlist. No design file or report leaves the server.
 
 ## Verification
 
-| What is tested | How | Result | Command |
-|---|---|---|---|
-| Client-server flow | Fake Design Compiler and VCS, 20 recorded designs submitted | Pass | `python3 -m unittest discover -s tests` |
-| Failure handling | Tool crash, timing violation, old reports, invalid or malicious parameters | Pass | same |
-| Result table | Rebuilt from the recorded runs | Match | `python3 scripts/summarize_results.py` |
+| What is tested | How | Result |
+|---|---|---|
+| Parameterized core | RTL simulation of every encoder size and capacity against an independent model of the encoder | All 2,494 words of 54 runs match ([data](results/rtl_verification.csv)). The reference build matches the original RTL bit by bit and cycle by cycle. For segments longer than 8 features the original drops the sign in a scaling step, which the parameterized core corrects |
+| Reference build | Synthesis and gate-level simulation next to the original RTL | 392,938 against 393,087 µm², 280.9 against 281.5 nJ, same cycles |
+| Every reported build | Gate-level simulation checks the predicted class and its distance margin, the gap to the second-nearest class | 38 pass. 3 miss timing and are not simulated |
+| Cycle count | One [formula](docs/reference.md) for all builds | Within one cycle of the simulation of every reported build |
+| Client to server | Three jobs over the network with the real tools: an illegal one, the reference, the smallest build | Refused with the reason, and two results equal to those of the same jobs run on the server directly |
+| Flow code | 133 unit tests with fake Design Compiler and VCS | Pass (`python3 -m unittest discover -s tests`) |
 
-**Not covered:**
-- The fake tools test the flow, not any synthesis result. The recorded results need Synopsys tools, the TSMC 40 nm library and accelerator RTL that is not in this repository.
-- Path 1 was not re-run for this README.
-- Power is Design Compiler's estimate. No power analysis with simulated activity was run.
-- The simulated cycle count does not describe the hardware. About 2,060 of the 2,398 cycles are fixed waits in the testbench, so this README reports no latency or energy.
-- The simulation uses pseudo-random data and does not check the computed answers.
+**Not covered.** The numbers are before layout: no clock tree, no wires, hold not fixed. Without clock gating, slack leaves out 122 to 199 endpoints at and behind the latches of the controller, which the original RTL has as well. Power is for one stimulus with ten classes. The chip-level top with the CNN front end was not evaluated. The Bayesian optimizer was tested with a stand-in evaluator, and no result here comes from it.
 
 ## Results
 
-All runs synthesize the HD core only. `results/summary.csv` lists all 20 designs. Its cycle, latency and energy columns do not describe the hardware (see [Verification](#verification)).
+1. **Unused capacity is the first thing to remove.** Going from 128 to 16 class slots saves 23% of the area and 30% of the energy. The training unit is idle during inference and still takes 15% of the energy.
+2. **Fewer adder trees save area and cost energy.** In the sized core, 8 trees of 4 inputs instead of 32 trees of 8 save 33% of the area, and one inference takes 1.5× the energy, because everything else is clocked for longer. Narrower trees alone save both: in the reference, 32 trees of 4 inputs save 9% of the area and 4% of the energy for 7% more cycles.
+3. **A short vector saves everything at once.** In the sized core, from 4,096 to 1,024 bits: 68% less energy, 68% fewer cycles, 26% less area. The accuracy on MNIST, measured with 400 features and the same segment lengths (3,200 and 832 bits), falls from 89.5% to 88.2%.
+4. **Clock gating needs simulated activity to be judged.** It saves 18% of the energy in the reference and 12% in the sized core. The estimate without simulation says 42% and 14%.
+5. **Software and hardware encode differently.** On the same MNIST features the encoder of the core is 1.6 to 2.0 points less accurate than the software model, if negative features are clipped to zero.
 
-### Insights
+![Area and energy against latency for three vector lengths and four encoder sizes](report/figures/fig3_length_encoder.png)
 
-1. **A faster clock costs margin more than area.** From 200 to 300 MHz, the area grows by only 0.9%, but the slack (unused time in the clock period) falls from 1.12 ns to zero. Only the 0.1 ns clock uncertainty in the constraints is then left for layout. Choose the clock by the slack to keep: 250 MHz still has 0.26 ns.
-2. **Synthesis options need checking at the target clock.** Both option sets with clock gating used up 0.88 ns of slack at 200 MHz. An option set that passes at a slow clock may fail at a faster one.
-3. **The software model was the bottleneck, not synthesis.** Path 1 took 71% of the total time. 16 of the 36 runs repeated an earlier design and gave identical results, so storing finished results would have saved 3.5 of the 9.1 hours.
-
-The first two come from one design, with vector length (`hd_dim`) 2048 and inner dimension (`inner_dim`, which sets the encoder's weight memory size) 1024. Both tables below use this design. Inner dimension 1024 also gives [unexplained results](#limits-of-these-results), so both checks need repeating on another design.
-
-### Clock frequency
-
-Power grows in proportion to the clock, as expected from an estimate without simulated activity.
-
-| Clock (MHz) | Slack (ns) | Area (µm²) | Dynamic power (mW) |
-|---|---|---|---|
-| 200 | 1.12 | 317,838 | 183.1 |
-| 225 | 0.61 | 317,836 | 206.0 |
-| 250 | 0.26 | 317,711 | 228.9 |
-| 275 | 0.02 | 317,718 | 251.8 |
-| 300 | 0.00 | 320,705 | 274.9 |
-
-### Synthesis options at 200 MHz
-
-Power rose by 4% with one clock-gating set and fell by 4% with the other. Several options changed at once, so no single option explains the difference.
-
-| Options | Slack (ns) | Area (µm²) | Dynamic power (mW) |
-|---|---|---|---|
-| Baseline, low effort | 1.12 | 317,838 | 183.1 |
-| High effort, retiming | 1.12 | 318,773 | 183.3 |
-| Area options, medium effort | 1.12 | 317,838 | 183.1 |
-| Clock gating and power options, medium effort | 0.24 | 316,191 | 190.0 |
-| Clock gating, power options, retiming, high effort | 0.24 | 316,216 | 176.5 |
-
-### Limits of these results
-
-**Unexplained hardware-size results.** Inner dimension 1024 behaves differently from every other value tried. In a [separate sweep](workspace/experiment_log_analysis.csv) at vector length 4096, power is 27 mW at 1024 and 137 mW at 512, 2048, 4096 and 8192. The cause is unknown, so this README draws no conclusion about hardware size.
-
-**Bayesian optimization.** The optimizer (Ax and BoTorch) is implemented in `workspace/run_exploration.py`. All results above come from fixed parameter lists, not from the optimizer.
-
-**Corrections to the report.** The [project report](Full_Stack_Accelerator_Evaluation_on_HDnn_PIM.pdf) differs from the recorded data in several places, including its latency, energy and power claims. The [list of corrections](docs/reference.md#corrections-to-the-report) gives each one. This README uses the recorded data.
+The [report](report/report.pdf) has the method, the remaining figures and the clock sweep. [results/README.md](results/README.md) lists the data files.
 
 ## Run it
-
-The tests and the result table need Python 3 and `make`, with no other packages:
 
 ```bash
 git clone https://github.com/inQuitiVe/Full-Stack-Accelerator-Optimization.git
 cd Full-Stack-Accelerator-Optimization
-python3 -m unittest discover -s tests -v
-python3 scripts/summarize_results.py
+python3 -m unittest discover -s tests          # needs only Python 3 and make
+python3 report/build.py                        # needs matplotlib, numpy, tectonic
+
+# Path 1: submodules on the host, then the container
+git submodule update --init
+git -C workspace/HDnn-PIM-Opt submodule update --init
+git -C workspace/accelergy-timeloop-infrastructure submodule update --init src/accelergy src/timeloopfe
+DOCKER_ARCH=arm64 docker compose up -d         # or amd64
+sh setup.sh                                    # in the container, in workspace/
+python3 run_experiments.py --set reference --paths 1
+
+# Paths 2 and 3: on a server with the Synopsys tools and a hardware project
+FSO_HW_DIR=<hardware project> python3 eda_server_scripts/eda_server.py
+# on the client, through an SSH tunnel to port 5000
+python3 workspace/run_experiments.py --list
+python3 workspace/run_experiments.py --set capacity --paths 3
 ```
 
-The full flow also needs the submodules, the Timeloop/Accelergy Docker image and a server with the tools and RTL listed under [Verification](#verification):
-
-```bash
-git submodule update --init --recursive
-docker compose up -d                      # with DOCKER_ARCH=amd64 or arm64
-sh setup.sh                               # in the container, in workspace/
-python3 eda_server_scripts/eda_server.py  # on the EDA server
-python3 run_exploration.py --path2 --path3 --top-module hd_top --eda-host <address>
 ```
-
-```
-workspace/           client, optimizer and experiment scripts
-eda_server_scripts/  job server, generator, report parsers
-results/             recorded runs and summary table
-tests/               flow tests and fake EDA tools
-docs/, essay/        notes and report drafts (partly in Chinese)
+workspace/           client: experiment list, evaluators, optimizer
+eda_server_scripts/  server: job server, generator, synthesis script, parsers
+results/             data behind every number
+report/              source and build of the report
+docs/                reference, hardware interface
+tests/               unit tests and fake EDA tools
+essay/               first draft of the report (March 2026)
 ```
 
 ## Credits
 
-The software model comes from [HDnn-PIM-Opt](https://github.com/doctryucsd/HDnn-PIM-Opt) (MIT), and the RRAM estimate from CiMLoop, Timeloop and Accelergy. The accelerator RTL is not included. Papers are listed in [essay/references.bib](essay/references.bib).
+The software model comes from [HDnn-PIM-Opt](https://github.com/doctryucsd/HDnn-PIM-Opt) (MIT), and its estimates from CiMLoop, Timeloop and Accelergy. The original HD core is lab RTL and is not included. Papers are listed in [essay/references.bib](essay/references.bib).
