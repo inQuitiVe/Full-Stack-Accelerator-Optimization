@@ -1,0 +1,19 @@
+\section{Introduction}
+
+\begin{figure*}[t]
+\centering
+\includegraphics{fig1_flow}
+\caption{The evaluation flow. One parameter set passes through three stages (blue) on two machines. A design that fails a gate skips the remaining stages. Script names are those of the repository.}
+\label{fig:flow}
+\end{figure*}
+
+Hyperdimensional (HD) computing classifies by comparing long binary vectors~\cite{kanerva2009hyperdimensional}, which suits small hardware: encoding a feature vector takes additions, and searching the nearest class takes bit counts. HDnn-PIM~\cite{dutta2022hdnn} pairs an HD classifier with a small convolutional network. Its HD core is written for one size: one encoder, distance counters for 4,096 bits and 128 classes, and a training unit.
+
+A task rarely needs all of that. To decide what to remove, a designer needs the area, latency and energy of many builds. However, three bottlenecks stand in the way. The first bottleneck is the design: buses, counters and memories are written for one size, so another size does not build. The second bottleneck is distance: the model that gives the accuracy runs in a container, and the synthesis tools run on a licensed server that holds the design. The third bottleneck is trust: a synthesis tool leaves out a cell that does not link and still reports an area, and a simulation reports a cycle count whether or not the prediction was right. Analytical frameworks such as Timeloop~\cite{parashar2019timeloop} and CiMLoop~\cite{andrulis2024cimloop} avoid the cost of these tools and leave the logic itself unmeasured.
+
+To address these bottlenecks, we present a parameterized HD core and a flow that measures it (Fig.~\ref{fig:flow}). This report makes three contributions.
+\begin{itemize}
+\item We parameterize the HD core in six build parameters (Table~\ref{tab:params}). Builds of the same hypervector length compute the same hypervectors from the same features, so the accuracy depends on the length alone and the other sizes can be chosen for the hardware.
+\item We build a flow that takes one parameter set to accuracy, area, timing, cycles and power. It reports an area only for a netlist that links, and cycles, power and energy only if the netlist also meets timing and predicts the expected class.
+\item We measure \N{space.designs} builds and show where the area and the energy of an HD core go: into capacity that the task does not use, into the encoder, and into the length of the hypervector (Figs.~\ref{fig:sizing} to~\ref{fig:clock}).
+\end{itemize}

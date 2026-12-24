@@ -1,0 +1,1602 @@
+{
+ "acc.clip.1600": {
+  "source": "results/software_model/encoder_accuracy.csv",
+  "text": "88.8",
+  "value": 88.846
+ },
+ "acc.clip.3200": {
+  "source": "results/software_model/encoder_accuracy.csv",
+  "text": "89.5",
+  "value": 89.482
+ },
+ "acc.clip.448": {
+  "source": "results/software_model/encoder_accuracy.csv",
+  "text": "85.7",
+  "value": 85.69
+ },
+ "acc.clip.832": {
+  "source": "results/software_model/encoder_accuracy.csv",
+  "text": "88.2",
+  "value": 88.24
+ },
+ "acc.clip_gap_max": {
+  "source": "results/software_model/encoder_accuracy.csv",
+  "text": "2.0",
+  "value": 2.0100000000000007
+ },
+ "acc.clip_gap_min": {
+  "source": "results/software_model/encoder_accuracy.csv",
+  "text": "1.6",
+  "value": 1.5920000000000045
+ },
+ "acc.features": {
+  "source": "results/software_model/encoder_accuracy.csv",
+  "text": "400",
+  "value": 400
+ },
+ "acc.len_cost": {
+  "source": "results/software_model/encoder_accuracy.csv",
+  "text": "1",
+  "value": 1.2419999999999987
+ },
+ "acc.seeds": {
+  "source": "results/software_model/encoder_accuracy.csv",
+  "text": "5",
+  "value": 5
+ },
+ "acc.shift.1600": {
+  "source": "results/software_model/encoder_accuracy.csv",
+  "text": "85.9",
+  "value": 85.918
+ },
+ "acc.shift.3200": {
+  "source": "results/software_model/encoder_accuracy.csv",
+  "text": "87.9",
+  "value": 87.89
+ },
+ "acc.shift.448": {
+  "source": "results/software_model/encoder_accuracy.csv",
+  "text": "72.5",
+  "value": 72.47
+ },
+ "acc.shift.832": {
+  "source": "results/software_model/encoder_accuracy.csv",
+  "text": "83.0",
+  "value": 83.00999999999999
+ },
+ "acc.shift_gap_max": {
+  "source": "results/software_model/encoder_accuracy.csv",
+  "text": "15.2",
+  "value": 15.229999999999999
+ },
+ "acc.shift_gap_min": {
+  "source": "results/software_model/encoder_accuracy.csv",
+  "text": "3.4",
+  "value": 3.401999999999994
+ },
+ "acc.soft.1600": {
+  "source": "results/software_model/encoder_accuracy.csv",
+  "text": "90.6",
+  "value": 90.648
+ },
+ "acc.soft.3200": {
+  "source": "results/software_model/encoder_accuracy.csv",
+  "text": "91.3",
+  "value": 91.292
+ },
+ "acc.soft.448": {
+  "source": "results/software_model/encoder_accuracy.csv",
+  "text": "87.7",
+  "value": 87.7
+ },
+ "acc.soft.832": {
+  "source": "results/software_model/encoder_accuracy.csv",
+  "text": "89.8",
+  "value": 89.832
+ },
+ "cap.all.area_pct": {
+  "source": "results/design_space.json",
+  "text": "47",
+  "value": 47.022497548880935
+ },
+ "cap.all.energy_pct": {
+  "source": "results/design_space.json",
+  "text": "45",
+  "value": 44.74729982574006
+ },
+ "cap.mem1024.area_pct": {
+  "source": "results/design_space.json",
+  "text": "10",
+  "value": 9.61216224898278
+ },
+ "cap.mem1024.energy_pct": {
+  "source": "results/design_space.json",
+  "text": "0",
+  "value": 0.39028134775427326
+ },
+ "cap.notrain.area_pct": {
+  "source": "results/design_space.json",
+  "text": "14",
+  "value": 13.946284639073248
+ },
+ "cap.notrain.energy_pct": {
+  "source": "results/design_space.json",
+  "text": "15",
+  "value": 14.700835433892301
+ },
+ "cap.slots16.area_pct": {
+  "source": "results/design_space.json",
+  "text": "23",
+  "value": 23.47127836647267
+ },
+ "cap.slots16.energy_pct": {
+  "source": "results/design_space.json",
+  "text": "30",
+  "value": 29.63151969979412
+ },
+ "cap.slots32.area_pct": {
+  "source": "results/design_space.json",
+  "text": "20",
+  "value": 20.196858337031998
+ },
+ "cap.slots32.energy_pct": {
+  "source": "results/design_space.json",
+  "text": "25",
+  "value": 25.341231549493102
+ },
+ "cap.slots64.area_pct": {
+  "source": "results/design_space.json",
+  "text": "14",
+  "value": 13.643573912566032
+ },
+ "cap.slots64.energy_pct": {
+  "source": "results/design_space.json",
+  "text": "17",
+  "value": 16.847450165313617
+ },
+ "cg.ref.area": {
+  "source": "results/design_space.json",
+  "text": "392,587",
+  "value": 392587
+ },
+ "cg.ref.area_mm2": {
+  "source": "results/design_space.json",
+  "text": "0.393",
+  "value": 0.392586583127
+ },
+ "cg.ref.cycles": {
+  "source": "results/design_space.json",
+  "text": "1,711",
+  "value": 1711
+ },
+ "cg.ref.energy": {
+  "source": "results/design_space.json",
+  "text": "229.2",
+  "value": 229.164323189
+ },
+ "cg.ref.energy0": {
+  "source": "results/design_space.json",
+  "text": "229",
+  "value": 229
+ },
+ "cg.ref.energy_pct": {
+  "source": "results/design_space.json",
+  "text": "18",
+  "value": 18.403616508259223
+ },
+ "cg.ref.latency": {
+  "source": "results/design_space.json",
+  "text": "8.55",
+  "value": 8.555
+ },
+ "cg.ref.power": {
+  "source": "results/design_space.json",
+  "text": "26.8",
+  "value": 26.7871798
+ },
+ "cg.ref.slack": {
+  "source": "results/design_space.json",
+  "text": "0.00",
+  "value": 0.0
+ },
+ "cg.ref.vectorless_pct": {
+  "source": "results/design_space.json",
+  "text": "42",
+  "value": 41.85249906540432
+ },
+ "cg.sized.area": {
+  "source": "results/design_space.json",
+  "text": "205,961",
+  "value": 205961
+ },
+ "cg.sized.area_mm2": {
+  "source": "results/design_space.json",
+  "text": "0.206",
+  "value": 0.205960901245
+ },
+ "cg.sized.cycles": {
+  "source": "results/design_space.json",
+  "text": "1,711",
+  "value": 1711
+ },
+ "cg.sized.energy": {
+  "source": "results/design_space.json",
+  "text": "136.3",
+  "value": 136.342384979
+ },
+ "cg.sized.energy0": {
+  "source": "results/design_space.json",
+  "text": "136",
+  "value": 136
+ },
+ "cg.sized.energy_pct": {
+  "source": "results/design_space.json",
+  "text": "12",
+  "value": 12.137959756232064
+ },
+ "cg.sized.latency": {
+  "source": "results/design_space.json",
+  "text": "8.55",
+  "value": 8.555
+ },
+ "cg.sized.power": {
+  "source": "results/design_space.json",
+  "text": "15.9",
+  "value": 15.9371578
+ },
+ "cg.sized.slack": {
+  "source": "results/design_space.json",
+  "text": "0.00",
+  "value": 0.0
+ },
+ "cg.sized.vectorless_pct": {
+  "source": "results/design_space.json",
+  "text": "14",
+  "value": 14.387880652107043
+ },
+ "cg.sized2048.area": {
+  "source": "results/design_space.json",
+  "text": "170,361",
+  "value": 170361
+ },
+ "cg.sized2048.area_mm2": {
+  "source": "results/design_space.json",
+  "text": "0.170",
+  "value": 0.17036096437
+ },
+ "cg.sized2048.cycles": {
+  "source": "results/design_space.json",
+  "text": "935",
+  "value": 935
+ },
+ "cg.sized2048.energy": {
+  "source": "results/design_space.json",
+  "text": "74.7",
+  "value": 74.736020755
+ },
+ "cg.sized2048.energy0": {
+  "source": "results/design_space.json",
+  "text": "75",
+  "value": 75
+ },
+ "cg.sized2048.energy_pct": {
+  "source": "results/design_space.json",
+  "text": "12",
+  "value": 12.221936223424933
+ },
+ "cg.sized2048.latency": {
+  "source": "results/design_space.json",
+  "text": "4.67",
+  "value": 4.675
+ },
+ "cg.sized2048.power": {
+  "source": "results/design_space.json",
+  "text": "16.0",
+  "value": 15.9863146
+ },
+ "cg.sized2048.slack": {
+  "source": "results/design_space.json",
+  "text": "0.00",
+  "value": 0.0
+ },
+ "cg.sized2048.vectorless_pct": {
+  "source": "results/design_space.json",
+  "text": "14",
+  "value": 14.160885219987707
+ },
+ "clk.ref.area_span_pct": {
+  "source": "results/design_space.json",
+  "text": "3.0",
+  "value": 2.9715370419414855
+ },
+ "clk.ref.energy_max": {
+  "source": "results/design_space.json",
+  "text": "281",
+  "value": 281
+ },
+ "clk.ref.energy_min": {
+  "source": "results/design_space.json",
+  "text": "278",
+  "value": 278
+ },
+ "clk.ref.first_missed": {
+  "source": "results/design_space.json",
+  "text": "350",
+  "value": 350
+ },
+ "clk.ref.first_missed_slack": {
+  "source": "results/design_space.json",
+  "text": "0.21",
+  "value": 0.21
+ },
+ "clk.ref.max_met": {
+  "source": "results/design_space.json",
+  "text": "300",
+  "value": 300
+ },
+ "clk.sized.area_span_pct": {
+  "source": "results/design_space.json",
+  "text": "5.9",
+  "value": 5.9199461264292985
+ },
+ "clk.sized.energy_max": {
+  "source": "results/design_space.json",
+  "text": "156",
+  "value": 156
+ },
+ "clk.sized.energy_min": {
+  "source": "results/design_space.json",
+  "text": "152",
+  "value": 152
+ },
+ "clk.sized.first_missed": {
+  "source": "results/design_space.json",
+  "text": "400",
+  "value": 400
+ },
+ "clk.sized.first_missed_slack": {
+  "source": "results/design_space.json",
+  "text": "0.00",
+  "value": 0.0
+ },
+ "clk.sized.max_met": {
+  "source": "results/design_space.json",
+  "text": "350",
+  "value": 350
+ },
+ "enc.2x32.area": {
+  "source": "results/design_space.json",
+  "text": "334,924",
+  "value": 334924
+ },
+ "enc.2x32.area_mm2": {
+  "source": "results/design_space.json",
+  "text": "0.335",
+  "value": 0.334923716407
+ },
+ "enc.2x32.cycles": {
+  "source": "results/design_space.json",
+  "text": "2,287",
+  "value": 2287
+ },
+ "enc.2x32.energy": {
+  "source": "results/design_space.json",
+  "text": "303.1",
+  "value": 303.149747011
+ },
+ "enc.2x32.energy0": {
+  "source": "results/design_space.json",
+  "text": "303",
+  "value": 303
+ },
+ "enc.2x32.latency": {
+  "source": "results/design_space.json",
+  "text": "11.44",
+  "value": 11.435
+ },
+ "enc.2x32.power": {
+  "source": "results/design_space.json",
+  "text": "26.5",
+  "value": 26.5106906
+ },
+ "enc.2x32.slack": {
+  "source": "results/design_space.json",
+  "text": "0.00",
+  "value": 0.0
+ },
+ "enc.2x8.area": {
+  "source": "results/design_space.json",
+  "text": "320,501",
+  "value": 320501
+ },
+ "enc.2x8.area_mm2": {
+  "source": "results/design_space.json",
+  "text": "0.321",
+  "value": 0.320500546835
+ },
+ "enc.2x8.cycles": {
+  "source": "results/design_space.json",
+  "text": "8,431",
+  "value": 8431
+ },
+ "enc.2x8.energy": {
+  "source": "results/design_space.json",
+  "text": "848.4",
+  "value": 848.4086423825
+ },
+ "enc.2x8.energy0": {
+  "source": "results/design_space.json",
+  "text": "848",
+  "value": 848
+ },
+ "enc.2x8.latency": {
+  "source": "results/design_space.json",
+  "text": "42.16",
+  "value": 42.155
+ },
+ "enc.2x8.power": {
+  "source": "results/design_space.json",
+  "text": "20.1",
+  "value": 20.1259315
+ },
+ "enc.2x8.slack": {
+  "source": "results/design_space.json",
+  "text": "0.00",
+  "value": 0.0
+ },
+ "enc.4x16.area": {
+  "source": "results/design_space.json",
+  "text": "336,024",
+  "value": 336024
+ },
+ "enc.4x16.area_mm2": {
+  "source": "results/design_space.json",
+  "text": "0.336",
+  "value": 0.33602445235699996
+ },
+ "enc.4x16.cycles": {
+  "source": "results/design_space.json",
+  "text": "3,439",
+  "value": 3439
+ },
+ "enc.4x16.energy": {
+  "source": "results/design_space.json",
+  "text": "410.1",
+  "value": 410.0566637395
+ },
+ "enc.4x16.energy0": {
+  "source": "results/design_space.json",
+  "text": "410",
+  "value": 410
+ },
+ "enc.4x16.latency": {
+  "source": "results/design_space.json",
+  "text": "17.20",
+  "value": 17.195
+ },
+ "enc.4x16.power": {
+  "source": "results/design_space.json",
+  "text": "23.8",
+  "value": 23.8474361
+ },
+ "enc.4x16.slack": {
+  "source": "results/design_space.json",
+  "text": "0.01",
+  "value": 0.01
+ },
+ "enc.4x32.area": {
+  "source": "results/design_space.json",
+  "text": "356,120",
+  "value": 356120
+ },
+ "enc.4x32.area_mm2": {
+  "source": "results/design_space.json",
+  "text": "0.356",
+  "value": 0.35611976404600004
+ },
+ "enc.4x32.cycles": {
+  "source": "results/design_space.json",
+  "text": "1,839",
+  "value": 1839
+ },
+ "enc.4x32.energy": {
+  "source": "results/design_space.json",
+  "text": "270.9",
+  "value": 270.856289289
+ },
+ "enc.4x32.energy0": {
+  "source": "results/design_space.json",
+  "text": "271",
+  "value": 271
+ },
+ "enc.4x32.latency": {
+  "source": "results/design_space.json",
+  "text": "9.20",
+  "value": 9.195
+ },
+ "enc.4x32.power": {
+  "source": "results/design_space.json",
+  "text": "29.5",
+  "value": 29.4569102
+ },
+ "enc.4x32.slack": {
+  "source": "results/design_space.json",
+  "text": "0.00",
+  "value": 0.0
+ },
+ "enc.4x8.area": {
+  "source": "results/design_space.json",
+  "text": "324,439",
+  "value": 324439
+ },
+ "enc.4x8.area_mm2": {
+  "source": "results/design_space.json",
+  "text": "0.324",
+  "value": 0.324438853235
+ },
+ "enc.4x8.cycles": {
+  "source": "results/design_space.json",
+  "text": "6,639",
+  "value": 6639
+ },
+ "enc.4x8.energy": {
+  "source": "results/design_space.json",
+  "text": "688.5",
+  "value": 688.5201173925
+ },
+ "enc.4x8.energy0": {
+  "source": "results/design_space.json",
+  "text": "689",
+  "value": 689
+ },
+ "enc.4x8.latency": {
+  "source": "results/design_space.json",
+  "text": "33.20",
+  "value": 33.195
+ },
+ "enc.4x8.power": {
+  "source": "results/design_space.json",
+  "text": "20.7",
+  "value": 20.7416815
+ },
+ "enc.4x8.slack": {
+  "source": "results/design_space.json",
+  "text": "0.00",
+  "value": 0.0
+ },
+ "enc.8x16.area": {
+  "source": "results/design_space.json",
+  "text": "354,935",
+  "value": 354935
+ },
+ "enc.8x16.area_mm2": {
+  "source": "results/design_space.json",
+  "text": "0.355",
+  "value": 0.354935414465
+ },
+ "enc.8x16.cycles": {
+  "source": "results/design_space.json",
+  "text": "3,183",
+  "value": 3183
+ },
+ "enc.8x16.energy": {
+  "source": "results/design_space.json",
+  "text": "404.3",
+  "value": 404.257974939
+ },
+ "enc.8x16.energy0": {
+  "source": "results/design_space.json",
+  "text": "404",
+  "value": 404
+ },
+ "enc.8x16.latency": {
+  "source": "results/design_space.json",
+  "text": "15.92",
+  "value": 15.915000000000001
+ },
+ "enc.8x16.power": {
+  "source": "results/design_space.json",
+  "text": "25.4",
+  "value": 25.4010666
+ },
+ "enc.8x16.slack": {
+  "source": "results/design_space.json",
+  "text": "0.00",
+  "value": 0.0
+ },
+ "enc.8x32.area": {
+  "source": "results/design_space.json",
+  "text": "392,938",
+  "value": 392938
+ },
+ "enc.8x32.area_mm2": {
+  "source": "results/design_space.json",
+  "text": "0.393",
+  "value": 0.392937972078
+ },
+ "enc.8x32.cycles": {
+  "source": "results/design_space.json",
+  "text": "1,711",
+  "value": 1711
+ },
+ "enc.8x32.energy": {
+  "source": "results/design_space.json",
+  "text": "280.9",
+  "value": 280.8510786660001
+ },
+ "enc.8x32.energy0": {
+  "source": "results/design_space.json",
+  "text": "281",
+  "value": 281
+ },
+ "enc.8x32.latency": {
+  "source": "results/design_space.json",
+  "text": "8.55",
+  "value": 8.555
+ },
+ "enc.8x32.power": {
+  "source": "results/design_space.json",
+  "text": "32.8",
+  "value": 32.828881200000005
+ },
+ "enc.8x32.slack": {
+  "source": "results/design_space.json",
+  "text": "0.00",
+  "value": 0.0
+ },
+ "enc.8x8.area": {
+  "source": "results/design_space.json",
+  "text": "332,605",
+  "value": 332605
+ },
+ "enc.8x8.area_mm2": {
+  "source": "results/design_space.json",
+  "text": "0.333",
+  "value": 0.332605467627
+ },
+ "enc.8x8.cycles": {
+  "source": "results/design_space.json",
+  "text": "6,127",
+  "value": 6127
+ },
+ "enc.8x8.energy": {
+  "source": "results/design_space.json",
+  "text": "658.7",
+  "value": 658.707606238
+ },
+ "enc.8x8.energy0": {
+  "source": "results/design_space.json",
+  "text": "659",
+  "value": 659
+ },
+ "enc.8x8.latency": {
+  "source": "results/design_space.json",
+  "text": "30.64",
+  "value": 30.635
+ },
+ "enc.8x8.power": {
+  "source": "results/design_space.json",
+  "text": "21.5",
+  "value": 21.5017988
+ },
+ "enc.8x8.slack": {
+  "source": "results/design_space.json",
+  "text": "0.00",
+  "value": 0.0
+ },
+ "enc.area_saved_pct": {
+  "source": "results/design_space.json",
+  "text": "33",
+  "value": 32.92099908123725
+ },
+ "enc.cycles_ratio": {
+  "source": "results/design_space.json",
+  "text": "3.9",
+  "value": 3.880187025131502
+ },
+ "enc.energy_ratio": {
+  "source": "results/design_space.json",
+  "text": "1.5",
+  "value": 1.4892232119962225
+ },
+ "enc.narrow.area_pct": {
+  "source": "results/design_space.json",
+  "text": "9",
+  "value": 9.369979652842364
+ },
+ "enc.narrow.cycles_pct": {
+  "source": "results/design_space.json",
+  "text": "7",
+  "value": 7.481005260081819
+ },
+ "enc.narrow.energy_pct": {
+  "source": "results/design_space.json",
+  "text": "4",
+  "value": 3.558750575028513
+ },
+ "len.area_saved_pct": {
+  "source": "results/design_space.json",
+  "text": "26",
+  "value": 25.67234853645385
+ },
+ "len.cycles_saved_pct": {
+  "source": "results/design_space.json",
+  "text": "68",
+  "value": 68.03039158386908
+ },
+ "len.energy_saved_pct": {
+  "source": "results/design_space.json",
+  "text": "68",
+  "value": 67.566427994722
+ },
+ "march.cycles": {
+  "source": "results/march_2026/recorded_test_cycles.csv",
+  "text": "2,638",
+  "value": 2638
+ },
+ "march.designs": {
+  "source": "results/march_2026/netlist_class.csv",
+  "text": "20",
+  "value": 20
+ },
+ "march.incomplete": {
+  "source": "results/march_2026/netlist_class.csv",
+  "text": "15",
+  "value": 15
+ },
+ "march.runs": {
+  "source": "results/dse_merged_p1p2p3.json",
+  "text": "36",
+  "value": 36
+ },
+ "march.words_out": {
+  "source": "results/march_2026/recorded_test_cycles.csv",
+  "text": "0",
+  "value": 0
+ },
+ "model.all.area": {
+  "source": "results/software_model/ppa_model_experiments.csv",
+  "text": "2.3",
+  "value": 2.260354061888
+ },
+ "model.all.delay": {
+  "source": "results/software_model/ppa_model_experiments.csv",
+  "text": "598",
+  "value": 598
+ },
+ "model.all.energy": {
+  "source": "results/software_model/ppa_model_experiments.csv",
+  "text": "56.4",
+  "value": 56.44875889792
+ },
+ "model.area_corr": {
+  "source": "results/software_model/ppa_sweep.csv",
+  "text": "2.3",
+  "value": 2.260354061888
+ },
+ "model.area_raw": {
+  "source": "results/software_model/ppa_sweep.csv",
+  "text": "428",
+  "value": 428
+ },
+ "model.delay_corr": {
+  "source": "results/software_model/ppa_sweep.csv",
+  "text": "930",
+  "value": 930
+ },
+ "model.delay_raw": {
+  "source": "results/software_model/ppa_sweep.csv",
+  "text": "186",
+  "value": 186
+ },
+ "model.dram_pct": {
+  "source": "results/software_model/ppa_sweep.csv",
+  "text": "95",
+  "value": 94.73903572083285
+ },
+ "model.energy": {
+  "source": "results/software_model/ppa_sweep.csv",
+  "text": "66.9",
+  "value": 66.88331505792
+ },
+ "model.macros": {
+  "source": "results/software_model/ppa_sweep.csv",
+  "text": "4,096",
+  "value": 4096
+ },
+ "model.macros_used": {
+  "source": "results/software_model/ppa_sweep.csv",
+  "text": "16",
+  "value": 16
+ },
+ "model.points": {
+  "source": "results/software_model/ppa_sweep.csv",
+  "text": "68",
+  "value": 68
+ },
+ "orig.area": {
+  "source": "results/design_space.json; results/original_rtl.csv",
+  "text": "393,087",
+  "value": 393087
+ },
+ "orig.area_diff_pct": {
+  "source": "results/design_space.json; results/original_rtl.csv",
+  "text": "0.04",
+  "value": 0.03800956517713283
+ },
+ "orig.energy": {
+  "source": "results/design_space.json; results/original_rtl.csv",
+  "text": "281.5",
+  "value": 281.4560839884999
+ },
+ "orig.energy_diff_pct": {
+  "source": "results/design_space.json; results/original_rtl.csv",
+  "text": "0.21",
+  "value": 0.21495549640510037
+ },
+ "ref.area": {
+  "source": "results/design_space.json",
+  "text": "392,938",
+  "value": 392938
+ },
+ "ref.area_mm2": {
+  "source": "results/design_space.json",
+  "text": "0.393",
+  "value": 0.392937972078
+ },
+ "ref.controller.area_pct": {
+  "source": "results/design_space.json",
+  "text": "1",
+  "value": 0.570494927773235
+ },
+ "ref.controller.power_pct": {
+  "source": "results/design_space.json",
+  "text": "1",
+  "value": 0.6518626823844771
+ },
+ "ref.cycles": {
+  "source": "results/design_space.json",
+  "text": "1,711",
+  "value": 1711
+ },
+ "ref.encoder.area_pct": {
+  "source": "results/design_space.json",
+  "text": "26",
+  "value": 26.0598317740779
+ },
+ "ref.encoder.power_pct": {
+  "source": "results/design_space.json",
+  "text": "43",
+  "value": 42.87672484693412
+ },
+ "ref.energy": {
+  "source": "results/design_space.json",
+  "text": "280.9",
+  "value": 280.8510786660001
+ },
+ "ref.energy0": {
+  "source": "results/design_space.json",
+  "text": "281",
+  "value": 281
+ },
+ "ref.latency": {
+  "source": "results/design_space.json",
+  "text": "8.55",
+  "value": 8.555
+ },
+ "ref.leakage": {
+  "source": "results/design_space.json",
+  "text": "0.031",
+  "value": 0.0308812
+ },
+ "ref.macro_pct": {
+  "source": "results/design_space.json",
+  "text": "37",
+  "value": 37.15460533425347
+ },
+ "ref.memories.area_pct": {
+  "source": "results/design_space.json",
+  "text": "32",
+  "value": 32.46606664796357
+ },
+ "ref.memories.power_pct": {
+  "source": "results/design_space.json",
+  "text": "7",
+  "value": 7.493374760120625
+ },
+ "ref.power": {
+  "source": "results/design_space.json",
+  "text": "32.8",
+  "value": 32.828881200000005
+ },
+ "ref.search.area_pct": {
+  "source": "results/design_space.json",
+  "text": "27",
+  "value": 27.01873507886007
+ },
+ "ref.search.power_pct": {
+  "source": "results/design_space.json",
+  "text": "34",
+  "value": 34.432970848944535
+ },
+ "ref.slack": {
+  "source": "results/design_space.json",
+  "text": "0.00",
+  "value": 0.0
+ },
+ "ref.training.area_pct": {
+  "source": "results/design_space.json",
+  "text": "14",
+  "value": 13.884871576924054
+ },
+ "ref.training.power_pct": {
+  "source": "results/design_space.json",
+  "text": "15",
+  "value": 14.545066861616256
+ },
+ "rtl.runs": {
+  "source": "results/rtl_verification.csv",
+  "text": "54",
+  "value": 54
+ },
+ "rtl.words": {
+  "source": "results/rtl_verification.csv",
+  "text": "2,494",
+  "value": 2494
+ },
+ "seed.designs": {
+  "source": "results/software_model/seed_variance.csv",
+  "text": "6",
+  "value": 6
+ },
+ "seed.mean_span": {
+  "source": "results/software_model/seed_variance.csv",
+  "text": "4.1",
+  "value": 4.139999999999999
+ },
+ "seed.seeds": {
+  "source": "results/software_model/seed_variance.csv",
+  "text": "5",
+  "value": 5
+ },
+ "seed.std_max": {
+  "source": "results/software_model/seed_variance.csv",
+  "text": "4.9",
+  "value": 4.89
+ },
+ "seed.std_min": {
+  "source": "results/software_model/seed_variance.csv",
+  "text": "1.9",
+  "value": 1.94
+ },
+ "sized.area": {
+  "source": "results/design_space.json",
+  "text": "208,169",
+  "value": 208169
+ },
+ "sized.area_mm2": {
+  "source": "results/design_space.json",
+  "text": "0.208",
+  "value": 0.208168723789
+ },
+ "sized.cycles": {
+  "source": "results/design_space.json",
+  "text": "1,711",
+  "value": 1711
+ },
+ "sized.energy": {
+  "source": "results/design_space.json",
+  "text": "155.2",
+  "value": 155.17780443149996
+ },
+ "sized.energy0": {
+  "source": "results/design_space.json",
+  "text": "155",
+  "value": 155
+ },
+ "sized.latency": {
+  "source": "results/design_space.json",
+  "text": "8.55",
+  "value": 8.555
+ },
+ "sized.power": {
+  "source": "results/design_space.json",
+  "text": "18.1",
+  "value": 18.138843299999998
+ },
+ "sized.slack": {
+  "source": "results/design_space.json",
+  "text": "0.03",
+  "value": 0.03
+ },
+ "small.area": {
+  "source": "results/design_space.json",
+  "text": "86,195",
+  "value": 86195
+ },
+ "small.area_mm2": {
+  "source": "results/design_space.json",
+  "text": "0.086",
+  "value": 0.086195347029
+ },
+ "small.area_ratio": {
+  "source": "results/design_space.json",
+  "text": "4.6",
+  "value": 4.558691224316296
+ },
+ "small.cycles": {
+  "source": "results/design_space.json",
+  "text": "2,115",
+  "value": 2115
+ },
+ "small.energy": {
+  "source": "results/design_space.json",
+  "text": "78.7",
+  "value": 78.72511585500001
+ },
+ "small.energy0": {
+  "source": "results/design_space.json",
+  "text": "79",
+  "value": 79
+ },
+ "small.energy_ratio": {
+  "source": "results/design_space.json",
+  "text": "3.6",
+  "value": 3.5674901918631168
+ },
+ "small.latency": {
+  "source": "results/design_space.json",
+  "text": "10.58",
+  "value": 10.575000000000001
+ },
+ "small.power": {
+  "source": "results/design_space.json",
+  "text": "7.4",
+  "value": 7.4444554
+ },
+ "small.slack": {
+  "source": "results/design_space.json",
+  "text": "0.02",
+  "value": 0.02
+ },
+ "space.area_max": {
+  "source": "results/design_space.json",
+  "text": "0.393",
+  "value": 0.392937972078
+ },
+ "space.area_min": {
+  "source": "results/design_space.json",
+  "text": "0.086",
+  "value": 0.086195347029
+ },
+ "space.designs": {
+  "source": "results/design_space.json",
+  "text": "41",
+  "value": 41
+ },
+ "space.energy_max": {
+  "source": "results/design_space.json",
+  "text": "848",
+  "value": 848
+ },
+ "space.energy_min": {
+  "source": "results/design_space.json",
+  "text": "50",
+  "value": 50
+ },
+ "space.failed": {
+  "source": "results/design_space.json",
+  "text": "3",
+  "value": 3
+ },
+ "space.passed": {
+  "source": "results/design_space.json",
+  "text": "38",
+  "value": 38
+ },
+ "space.unconstrained_max": {
+  "source": "results/design_space.json",
+  "text": "199",
+  "value": 199
+ },
+ "space.unconstrained_min": {
+  "source": "results/design_space.json",
+  "text": "122",
+  "value": 122
+ },
+ "sw.area_max_pct": {
+  "source": "results/march_2026/synthesis_switches.csv",
+  "text": "6.4",
+  "value": 6.438
+ },
+ "sw.no_effect": {
+  "source": "results/march_2026/synthesis_switches.csv",
+  "text": "6",
+  "value": 6
+ },
+ "sw.single": {
+  "source": "results/march_2026/synthesis_switches.csv",
+  "text": "16",
+  "value": 16
+ },
+ "sz.1024.4x8.area": {
+  "source": "results/design_space.json",
+  "text": "86,195",
+  "value": 86195
+ },
+ "sz.1024.4x8.area_mm2": {
+  "source": "results/design_space.json",
+  "text": "0.086",
+  "value": 0.086195347029
+ },
+ "sz.1024.4x8.cycles": {
+  "source": "results/design_space.json",
+  "text": "2,115",
+  "value": 2115
+ },
+ "sz.1024.4x8.energy": {
+  "source": "results/design_space.json",
+  "text": "78.7",
+  "value": 78.72511585500001
+ },
+ "sz.1024.4x8.energy0": {
+  "source": "results/design_space.json",
+  "text": "79",
+  "value": 79
+ },
+ "sz.1024.4x8.latency": {
+  "source": "results/design_space.json",
+  "text": "10.58",
+  "value": 10.575000000000001
+ },
+ "sz.1024.4x8.power": {
+  "source": "results/design_space.json",
+  "text": "7.4",
+  "value": 7.4444554
+ },
+ "sz.1024.4x8.slack": {
+  "source": "results/design_space.json",
+  "text": "0.02",
+  "value": 0.02
+ },
+ "sz.1024.8x16.area": {
+  "source": "results/design_space.json",
+  "text": "116,662",
+  "value": 116662
+ },
+ "sz.1024.8x16.area_mm2": {
+  "source": "results/design_space.json",
+  "text": "0.117",
+  "value": 0.116661920265
+ },
+ "sz.1024.8x16.cycles": {
+  "source": "results/design_space.json",
+  "text": "963",
+  "value": 963
+ },
+ "sz.1024.8x16.energy": {
+  "source": "results/design_space.json",
+  "text": "56.2",
+  "value": 56.2408510635
+ },
+ "sz.1024.8x16.energy0": {
+  "source": "results/design_space.json",
+  "text": "56",
+  "value": 56
+ },
+ "sz.1024.8x16.latency": {
+  "source": "results/design_space.json",
+  "text": "4.82",
+  "value": 4.815
+ },
+ "sz.1024.8x16.power": {
+  "source": "results/design_space.json",
+  "text": "11.7",
+  "value": 11.6803429
+ },
+ "sz.1024.8x16.slack": {
+  "source": "results/design_space.json",
+  "text": "0.02",
+  "value": 0.02
+ },
+ "sz.1024.8x32.area": {
+  "source": "results/design_space.json",
+  "text": "154,727",
+  "value": 154727
+ },
+ "sz.1024.8x32.area_mm2": {
+  "source": "results/design_space.json",
+  "text": "0.155",
+  "value": 0.15472692347400002
+ },
+ "sz.1024.8x32.cycles": {
+  "source": "results/design_space.json",
+  "text": "547",
+  "value": 547
+ },
+ "sz.1024.8x32.energy": {
+  "source": "results/design_space.json",
+  "text": "50.3",
+  "value": 50.32970493649999
+ },
+ "sz.1024.8x32.energy0": {
+  "source": "results/design_space.json",
+  "text": "50",
+  "value": 50
+ },
+ "sz.1024.8x32.latency": {
+  "source": "results/design_space.json",
+  "text": "2.73",
+  "value": 2.735
+ },
+ "sz.1024.8x32.power": {
+  "source": "results/design_space.json",
+  "text": "18.4",
+  "value": 18.4020859
+ },
+ "sz.1024.8x32.slack": {
+  "source": "results/design_space.json",
+  "text": "0.02",
+  "value": 0.02
+ },
+ "sz.1024.8x8.area": {
+  "source": "results/design_space.json",
+  "text": "94,319",
+  "value": 94319
+ },
+ "sz.1024.8x8.area_mm2": {
+  "source": "results/design_space.json",
+  "text": "0.094",
+  "value": 0.094318567021
+ },
+ "sz.1024.8x8.cycles": {
+  "source": "results/design_space.json",
+  "text": "1,795",
+  "value": 1795
+ },
+ "sz.1024.8x8.energy": {
+  "source": "results/design_space.json",
+  "text": "72.5",
+  "value": 72.4683422225
+ },
+ "sz.1024.8x8.energy0": {
+  "source": "results/design_space.json",
+  "text": "72",
+  "value": 72
+ },
+ "sz.1024.8x8.latency": {
+  "source": "results/design_space.json",
+  "text": "8.97",
+  "value": 8.975
+ },
+ "sz.1024.8x8.power": {
+  "source": "results/design_space.json",
+  "text": "8.1",
+  "value": 8.0744671
+ },
+ "sz.1024.8x8.slack": {
+  "source": "results/design_space.json",
+  "text": "0.08",
+  "value": 0.08
+ },
+ "sz.2048.4x8.area": {
+  "source": "results/design_space.json",
+  "text": "104,035",
+  "value": 104035
+ },
+ "sz.2048.4x8.area_mm2": {
+  "source": "results/design_space.json",
+  "text": "0.104",
+  "value": 0.104034564468
+ },
+ "sz.2048.4x8.cycles": {
+  "source": "results/design_space.json",
+  "text": "3,623",
+  "value": 3623
+ },
+ "sz.2048.4x8.energy": {
+  "source": "results/design_space.json",
+  "text": "128.3",
+  "value": 128.34977111700002
+ },
+ "sz.2048.4x8.energy0": {
+  "source": "results/design_space.json",
+  "text": "128",
+  "value": 128
+ },
+ "sz.2048.4x8.latency": {
+  "source": "results/design_space.json",
+  "text": "18.12",
+  "value": 18.115000000000002
+ },
+ "sz.2048.4x8.power": {
+  "source": "results/design_space.json",
+  "text": "7.1",
+  "value": 7.0852758
+ },
+ "sz.2048.4x8.slack": {
+  "source": "results/design_space.json",
+  "text": "0.00",
+  "value": 0.0
+ },
+ "sz.2048.8x16.area": {
+  "source": "results/design_space.json",
+  "text": "134,489",
+  "value": 134489
+ },
+ "sz.2048.8x16.area_mm2": {
+  "source": "results/design_space.json",
+  "text": "0.134",
+  "value": 0.13448931890000002
+ },
+ "sz.2048.8x16.cycles": {
+  "source": "results/design_space.json",
+  "text": "1,703",
+  "value": 1703
+ },
+ "sz.2048.8x16.energy": {
+  "source": "results/design_space.json",
+  "text": "97.1",
+  "value": 97.05104509750001
+ },
+ "sz.2048.8x16.energy0": {
+  "source": "results/design_space.json",
+  "text": "97",
+  "value": 97
+ },
+ "sz.2048.8x16.latency": {
+  "source": "results/design_space.json",
+  "text": "8.52",
+  "value": 8.515
+ },
+ "sz.2048.8x16.power": {
+  "source": "results/design_space.json",
+  "text": "11.4",
+  "value": 11.3976565
+ },
+ "sz.2048.8x16.slack": {
+  "source": "results/design_space.json",
+  "text": "0.00",
+  "value": 0.0
+ },
+ "sz.2048.8x32.area": {
+  "source": "results/design_space.json",
+  "text": "172,559",
+  "value": 172559
+ },
+ "sz.2048.8x32.area_mm2": {
+  "source": "results/design_space.json",
+  "text": "0.173",
+  "value": 0.17255873211
+ },
+ "sz.2048.8x32.cycles": {
+  "source": "results/design_space.json",
+  "text": "935",
+  "value": 935
+ },
+ "sz.2048.8x32.energy": {
+  "source": "results/design_space.json",
+  "text": "85.1",
+  "value": 85.14202471499999
+ },
+ "sz.2048.8x32.energy0": {
+  "source": "results/design_space.json",
+  "text": "85",
+  "value": 85
+ },
+ "sz.2048.8x32.latency": {
+  "source": "results/design_space.json",
+  "text": "4.67",
+  "value": 4.675
+ },
+ "sz.2048.8x32.power": {
+  "source": "results/design_space.json",
+  "text": "18.2",
+  "value": 18.2121978
+ },
+ "sz.2048.8x32.slack": {
+  "source": "results/design_space.json",
+  "text": "0.00",
+  "value": 0.0
+ },
+ "sz.2048.8x8.area": {
+  "source": "results/design_space.json",
+  "text": "112,150",
+  "value": 112150
+ },
+ "sz.2048.8x8.area_mm2": {
+  "source": "results/design_space.json",
+  "text": "0.112",
+  "value": 0.11215002285799999
+ },
+ "sz.2048.8x8.cycles": {
+  "source": "results/design_space.json",
+  "text": "3,239",
+  "value": 3239
+ },
+ "sz.2048.8x8.energy": {
+  "source": "results/design_space.json",
+  "text": "125.9",
+  "value": 125.949927204
+ },
+ "sz.2048.8x8.energy0": {
+  "source": "results/design_space.json",
+  "text": "126",
+  "value": 126
+ },
+ "sz.2048.8x8.latency": {
+  "source": "results/design_space.json",
+  "text": "16.20",
+  "value": 16.195
+ },
+ "sz.2048.8x8.power": {
+  "source": "results/design_space.json",
+  "text": "7.8",
+  "value": 7.7770872
+ },
+ "sz.2048.8x8.slack": {
+  "source": "results/design_space.json",
+  "text": "0.01",
+  "value": 0.01
+ },
+ "sz.4096.4x8.area": {
+  "source": "results/design_space.json",
+  "text": "139,638",
+  "value": 139638
+ },
+ "sz.4096.4x8.area_mm2": {
+  "source": "results/design_space.json",
+  "text": "0.140",
+  "value": 0.139637500143
+ },
+ "sz.4096.4x8.cycles": {
+  "source": "results/design_space.json",
+  "text": "6,639",
+  "value": 6639
+ },
+ "sz.4096.4x8.energy": {
+  "source": "results/design_space.json",
+  "text": "231.1",
+  "value": 231.09438834600002
+ },
+ "sz.4096.4x8.energy0": {
+  "source": "results/design_space.json",
+  "text": "231",
+  "value": 231
+ },
+ "sz.4096.4x8.latency": {
+  "source": "results/design_space.json",
+  "text": "33.20",
+  "value": 33.195
+ },
+ "sz.4096.4x8.power": {
+  "source": "results/design_space.json",
+  "text": "7.0",
+  "value": 6.9617228
+ },
+ "sz.4096.4x8.slack": {
+  "source": "results/design_space.json",
+  "text": "0.00",
+  "value": 0.0
+ },
+ "sz.4096.8x16.area": {
+  "source": "results/design_space.json",
+  "text": "170,092",
+  "value": 170092
+ },
+ "sz.4096.8x16.area_mm2": {
+  "source": "results/design_space.json",
+  "text": "0.170",
+  "value": 0.170092078176
+ },
+ "sz.4096.8x16.cycles": {
+  "source": "results/design_space.json",
+  "text": "3,183",
+  "value": 3183
+ },
+ "sz.4096.8x16.energy": {
+  "source": "results/design_space.json",
+  "text": "179.6",
+  "value": 179.58331624500002
+ },
+ "sz.4096.8x16.energy0": {
+  "source": "results/design_space.json",
+  "text": "180",
+  "value": 180
+ },
+ "sz.4096.8x16.latency": {
+  "source": "results/design_space.json",
+  "text": "15.92",
+  "value": 15.915000000000001
+ },
+ "sz.4096.8x16.power": {
+  "source": "results/design_space.json",
+  "text": "11.3",
+  "value": 11.283903
+ },
+ "sz.4096.8x16.slack": {
+  "source": "results/design_space.json",
+  "text": "0.01",
+  "value": 0.01
+ },
+ "sz.4096.8x32.area": {
+  "source": "results/design_space.json",
+  "text": "208,169",
+  "value": 208169
+ },
+ "sz.4096.8x32.area_mm2": {
+  "source": "results/design_space.json",
+  "text": "0.208",
+  "value": 0.208168723789
+ },
+ "sz.4096.8x32.cycles": {
+  "source": "results/design_space.json",
+  "text": "1,711",
+  "value": 1711
+ },
+ "sz.4096.8x32.energy": {
+  "source": "results/design_space.json",
+  "text": "155.2",
+  "value": 155.17780443149996
+ },
+ "sz.4096.8x32.energy0": {
+  "source": "results/design_space.json",
+  "text": "155",
+  "value": 155
+ },
+ "sz.4096.8x32.latency": {
+  "source": "results/design_space.json",
+  "text": "8.55",
+  "value": 8.555
+ },
+ "sz.4096.8x32.power": {
+  "source": "results/design_space.json",
+  "text": "18.1",
+  "value": 18.138843299999998
+ },
+ "sz.4096.8x32.slack": {
+  "source": "results/design_space.json",
+  "text": "0.03",
+  "value": 0.03
+ },
+ "sz.4096.8x8.area": {
+  "source": "results/design_space.json",
+  "text": "147,763",
+  "value": 147763
+ },
+ "sz.4096.8x8.area_mm2": {
+  "source": "results/design_space.json",
+  "text": "0.148",
+  "value": 0.147763013335
+ },
+ "sz.4096.8x8.cycles": {
+  "source": "results/design_space.json",
+  "text": "6,127",
+  "value": 6127
+ },
+ "sz.4096.8x8.energy": {
+  "source": "results/design_space.json",
+  "text": "236.3",
+  "value": 236.27966429650002
+ },
+ "sz.4096.8x8.energy0": {
+  "source": "results/design_space.json",
+  "text": "236",
+  "value": 236
+ },
+ "sz.4096.8x8.latency": {
+  "source": "results/design_space.json",
+  "text": "30.64",
+  "value": 30.635
+ },
+ "sz.4096.8x8.power": {
+  "source": "results/design_space.json",
+  "text": "7.7",
+  "value": 7.7127359
+ },
+ "sz.4096.8x8.slack": {
+  "source": "results/design_space.json",
+  "text": "0.06",
+  "value": 0.06
+ }
+}
