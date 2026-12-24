@@ -1,0 +1,80 @@
+\section{Results}
+\label{sec:results}
+
+\begin{figure*}[t]
+\centering
+\includegraphics{fig2_sizing}
+\caption{Area (left) and energy per inference (right) of the reference configuration, of the reference with one capacity reduced, and of the core sized for ten classes and inference only. Bars are split by block. The value of the reference is in parentheses.}
+\label{fig:sizing}
+\end{figure*}
+
+\subsection{Setup}
+All hardware numbers are for the HD core alone, synthesized with Design Compiler L-2016.03 in a TSMC 40\,nm ultra-low-power library. Area and slack are at the slow corner (0.99\,V, 125\,$^\circ$C). Power is at the typical corner (1.1\,V, 25\,$^\circ$C) with the activity of one simulated inference, which encodes 512 features and compares ten classes. The numbers are before layout, with an ideal clock and no wire load, and the area includes the memory macros. Slack covers the constrained paths. Without clock gating, \N{space.unconstrained_min} to \N{space.unconstrained_max} endpoints per build, at and behind the latches of the controller, carry no constraint. Only the gate-level simulation exercises them. The original RTL has the same latches. The clock is 200\,MHz unless stated. A build that names no other values has those of the reference configuration (Table~\ref{tab:params}). \emph{Sized for ten classes} means 16 class slots, the smallest class memory that holds 16 hypervectors, and no training unit.
+
+\subsection{Capacity that the task does not use}
+Where do the area and the energy of an HD core go? The reference configuration occupies \N{ref.area_mm2}\,mm$^2$, \N{ref.macro_pct}\% of it memory macros. One inference takes \N{ref.cycles} cycles (\N{ref.latency}\us{}) and \N{ref.energy}\,nJ. The encoder takes \N{ref.encoder.area_pct}\% of the area and \N{ref.encoder.power_pct}\% of the power.
+
+Fig.~\ref{fig:sizing} removes one capacity at a time. The class slots matter most for logic: going from 128 to 16 slots saves \N{cap.slots16.area_pct}\% of the area and \N{cap.slots16.energy_pct}\% of the energy, because every slot holds a distance counter that is clocked in every cycle. The training unit is idle during inference and still accounts for \N{cap.notrain.energy_pct}\% of the energy and \N{cap.notrain.area_pct}\% of the area. A class memory of 1,024 words saves \N{cap.mem1024.area_pct}\% of the area.
+
+Together, sizing the core for ten classes saves \N{cap.all.area_pct}\% of the area and \N{cap.all.energy_pct}\% of the energy. The cycle count and the computed hypervectors do not change, so neither latency nor accuracy pays for it.
+
+\begin{figure*}[t]
+\centering
+\includegraphics{fig3_length_encoder}
+\caption{Area (left) and energy per inference (right) against latency for three hypervector lengths and four encoder sizes (inputs per tree $\times$ trees), sized for ten classes, at 200\,MHz.}
+\label{fig:tradeoff}
+\end{figure*}
+
+\subsection{Encoder size and hypervector length}
+With the unused capacity gone, two choices remain: how much encoder to build, and how long a hypervector to use. Fig.~\ref{fig:tradeoff} varies both.
+
+Fewer adder trees save area and cost energy. At 4,096 bits, going from 32 trees of eight inputs to 8 trees of four saves \N{enc.area_saved_pct}\% of the area. The inference then takes \N{enc.cycles_ratio}$\times$ the cycles and \N{enc.energy_ratio}$\times$ the energy, because the memories, the search unit and the controller are clocked for the whole inference. Fewer trees therefore pay off only when area is the limit. Narrower trees are different. With all 32 trees, four inputs instead of eight save \N{enc.narrow.area_pct}\% of the area and \N{enc.narrow.energy_pct}\% of the energy of the reference configuration for \N{enc.narrow.cycles_pct}\% more cycles.
+
+A short hypervector saves everything at once, although each of its words encodes a longer segment of the same 512 features. From 4,096 to 1,024 bits, the cycles fall by \N{len.cycles_saved_pct}\%, the energy by \N{len.energy_saved_pct}\% and the area by \N{len.area_saved_pct}\%. This saving is the one that accuracy pays for (Section~\ref{sec:accuracy}).
+
+Across all builds that meet timing, the area ranges from \N{space.area_min} to \N{space.area_max}\,mm$^2$ and the energy from \N{space.energy_min} to \N{space.energy_max}\,nJ.
+
+\begin{figure}[t]
+\centering
+\includegraphics{fig4_clock}
+\caption{Area and energy per inference against the clock frequency. A hollow marker is a build that misses timing by the time given. The flow does not simulate it.}
+\label{fig:clock}
+\end{figure}
+
+\subsection{Clock frequency and clock gating}
+The clock sets the latency and hardly anything else (Fig.~\ref{fig:clock}). The reference configuration meets timing up to \N{clk.ref.max_met}\,MHz and the sized one up to \N{clk.sized.max_met}\,MHz. Over these clocks the area changes by at most \N{clk.ref.area_span_pct}\% and \N{clk.sized.area_span_pct}\%, and the energy per inference stays between \N{clk.ref.energy_min} and \N{clk.ref.energy_max}\,nJ and between \N{clk.sized.energy_min} and \N{clk.sized.energy_max}\,nJ. A fast clock therefore costs almost nothing, up to the limit of the design.
+
+Clock gating stops the clock of registers that keep their value. It saves \N{cg.ref.energy_pct}\% of the energy in the reference configuration and \N{cg.sized.energy_pct}\% in the sized one. The estimate that synthesis gives without simulated activity puts the saving at \N{cg.ref.vectorless_pct}\% and \N{cg.sized.vectorless_pct}\%, which is why the flow takes power from the simulated inference.
+
+Of the \N{sw.single} synthesis options that we switched one at a time on the original RTL, \N{sw.no_effect} leave the netlist identical and the others change the logic area by at most \N{sw.area_max_pct}\%. For area, the size of the core matters more than the options of the tool.
+
+\subsection{Accuracy}
+\label{sec:accuracy}
+
+\begin{figure}[t]
+\centering
+\includegraphics{fig5_encoder_accuracy}
+\caption{MNIST accuracy with the encoder of the software model and with the encoder of the HD core on the same CNN features, \N{acc.seeds} CNN training seeds. Lines join the means.}
+\label{fig:accuracy}
+\end{figure}
+
+The software model and the HD core do not encode in the same way. The software multiplies all features with one dense matrix. The core encodes one segment at a time with the same weights for every segment, and it takes unsigned features, while the CNN produces signed ones. Fig.~\ref{fig:accuracy} compares both encoders on \N{acc.features} features of the same trained CNNs. The hypervector length follows from segments of 8, 16, 32 and 64 features.
+
+With negative features clipped to zero, the encoder of the core is \N{acc.clip_gap_min} to \N{acc.clip_gap_max} points less accurate than that of the software. Shifting the whole range to positive values loses \N{acc.shift_gap_min} to \N{acc.shift_gap_max} points, most of it at short hypervectors. Clipping is thus the better of the two interfaces between the CNN and the core. With it, the accuracy falls from \N{acc.clip.3200}\% at 3,200 bits to \N{acc.clip.832}\% at 832 bits. These lengths have segments of 8 and 32 features, as 4,096 and 1,024 bits have in the hardware runs.
+
+The training seed matters as much as the design. Over \N{seed.seeds} seeds, the accuracy of one design has a standard deviation of \N{seed.std_min} to \N{seed.std_max} points, and the means of \N{seed.designs} designs differ by at most \N{seed.mean_span} points. A comparison of designs needs the mean over several seeds.
+
+\subsection{What the software model describes}
+\label{sec:model}
+
+\begin{figure*}[t]
+\centering
+\includegraphics{fig6_software_model}
+\caption{The software model of the full system at a 2,048-bit design. (a) Area against the hypervector length: as modelled, and counting the RRAM macros in use. (b) Latency against the clock: as modelled, and as cycles times the clock period. (c) Energy of one inference by layer; gray is the energy of reading weights from memory.}
+\label{fig:model}
+\end{figure*}
+
+Energy, latency and area of Path~1 cover a system with convolutional layers and an RRAM search, and three of its inputs decide the result (Fig.~\ref{fig:model}). The system description fixes \N{model.macros} RRAM macros where the design uses \N{model.macros_used}. Counting those in use, the area is \N{model.area_corr}\,mm$^2$ instead of \N{model.area_raw}\,mm$^2$. The clock period falls back to 1\,ns, because the model reads it from a variable whose name differs from the one that is set. At 200\,MHz the latency is \N{model.delay_corr}\us{} instead of \N{model.delay_raw}\us{}. Finally, \N{model.dram_pct}\% of the \N{model.energy}\uJ{} per inference are reads of weights from external memory, which the HD core does not have. We use Path~1 for the accuracy of the software encoder, and for energy, latency and area only to rank designs within the model.
+
+\subsection{Why the checks matter}
+An earlier campaign with this flow ran \N{march.runs} times over \N{march.designs} designs, before the checks existed. All runs ended as successful. In \N{march.incomplete} of the designs, the netlist lacked cells that did not link, because the hypervector length had been mapped to a bus width of the RTL. At the reference size, the testbench counted \N{march.cycles} cycles, against the \N{ref.cycles} that an inference takes, and had received \N{march.words_out} output words. The checks of Section~\ref{sec:flow} turn each of these cases into a failed job with a reason.

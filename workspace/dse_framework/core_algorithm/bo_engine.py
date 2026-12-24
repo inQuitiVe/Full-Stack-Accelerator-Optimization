@@ -1,147 +1,164 @@
 """
-bo_engine.py — Multi-fidelity Bayesian Optimization Engine.
+bo_engine.py — the design-space exploration loop.
 
-Orchestrates the full DSE loop:
-  1. Ax/BoTorch generates the next parameter configuration to evaluate.
-  2. Path 1 (software) is evaluated locally.
-     - Gate 1: accuracy below threshold → log_trial_failure(), skip.
-  3. (Optional) Path 2 (hardware synthesis) evaluated via EDA Server.
-     - Gate 2 (handled server-side, result status = "timing_violated") →
-       log_trial_failure().
-  4. Raw metrics are normalised via DynamicNormalizer and reported to Ax.
-  5. Hypervolume is tracked after every iteration.
+One iteration:
+  1. A generator (Sobol, then BoTorch) proposes a design that was not tried before.
+  2. Path 1 evaluates the software model. Accuracy below the constraint ends the trial.
+  3. With hardware enabled, the EDA server synthesizes the HD core (Path 2) or also
+     simulates one inference on its netlist (Path 3). A failed job ends the trial.
+  4. The objective values go to the optimizer.
 
-Key design decisions (from architecture discussions):
-  - kron parameter: REMOVED. No branch logic for Kronecker encoders.
-  - cnn flag: treated as a fixed environment constant (set in config, not BO).
-  - Failed trials: use ax_client.log_trial_failure(), never inject penalty values.
-  - Normalisation: DynamicNormalizer with running max as the base.
-  - Objective: maximise Hypervolume (multi-objective qNEHVI).
+Which values are objectives is fixed for the whole run (see OBJECTIVES). Path 1 and the
+HD core are two systems, 427 mm^2 and 0.4 mm^2 large, so a trial never takes a value of one
+in place of a value the other did not deliver: such a trial fails.
 """
 
 from __future__ import annotations
 
 import logging
-import os
-import sys
 import warnings
-from typing import Any, Dict, List, Optional, Tuple
+from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional, Tuple
 
-import torch
-from ax.modelbridge import Models
-from ax.modelbridge.generation_strategy import GenerationStep, GenerationStrategy
-from ax.modelbridge.modelbridge_utils import observed_hypervolume
-from ax.service.ax_client import AxClient, ObjectiveProperties
-from omegaconf import DictConfig
-from tqdm import tqdm
-
-from .normalizer import DynamicNormalizer
+# PyTorch, Ax and BoTorch are imported inside the functions that need them, so that the
+# plain-Python parts of this module can be tested on a machine without them.
+if TYPE_CHECKING:
+    from ax.service.ax_client import AxClient
+    from omegaconf import DictConfig
 
 logger = logging.getLogger(__name__)
 
-# Logger for sim/Evaluator — set to WARNING to suppress "image size", "num_classes", etc.
+# Logger for the software model; WARNING suppresses its per-layer messages.
 _sim_logger = logging.getLogger("dse_framework.sim")
 _sim_logger.setLevel(logging.WARNING)
 
+# ── Objectives ────────────────────────────────────────────────────────────────
+# {evaluation: {objective: path that measures it}}. Synthesis alone has no cycle count,
+# hence no latency or energy, so these two are not objectives of a synthesis-only run.
+OBJECTIVES: Dict[str, Dict[str, str]] = {
+    "software": {"accuracy": "path1", "energy_uj": "path1", "timing_us": "path1", "area_mm2": "path1"},
+    "synthesis": {"accuracy": "path1", "area_mm2": "path2"},
+    "simulation": {"accuracy": "path1", "energy_uj": "path3", "timing_us": "path3", "area_mm2": "path3"},
+}
 
-def _format_trial_params(param: Dict[str, Any], params_prop: List[Dict[str, Any]]) -> str:
-    """Format trial params: show only choice (tunable) params in compact form."""
-    choice_names = {p["name"] for p in params_prop if p.get("type") == "choice"}
-    parts = [f"{k}={v}" for k, v in sorted(param.items()) if k in choice_names]
-    return ", ".join(parts) if parts else str(param)
+# How often a generator is asked for a design that was not tried before. Fitting the model
+# takes seconds to minutes, so after a few repetitions a quasi-random design is taken instead.
+MAX_PROPOSALS = {"sobol": 200, "botorch": 3}
 
-# ── Metric name mapping ───────────────────────────────────────────────────────
-# The Ax experiment uses these normalised metric names.
-AX_ACCURACY = "accuracy"
-AX_ENERGY = "energy_uj_norm"
-AX_TIMING = "timing_us_norm"
-AX_AREA = "area_mm2_norm"
+
+def evaluation_mode(use_path2: bool, use_path3: bool) -> str:
+    """Path 3 contains the synthesis of Path 2, so asking for Path 3 alone is enough."""
+    return "simulation" if use_path3 else "synthesis" if use_path2 else "software"
+
+
+def reference_point(opt_cfg: Dict[str, Any], mode: str) -> Dict[str, float]:
+    """
+    The largest value of interest of each cost objective, in its own unit.
+
+    Costs are divided by it, and it is the reference point of the hypervolume. It is a
+    constant of the run: a scale that follows the largest value seen so far gives the same
+    design different values in different iterations, and the optimizer would compare them.
+    """
+    system = "software_model" if mode == "software" else "hd_core"
+    values = (opt_cfg.get("reference_point") or {}).get(system) or {}
+    out = {}
+    for name in OBJECTIVES[mode]:
+        if name == "accuracy":
+            continue
+        if name not in values or float(values[name]) <= 0:
+            raise ValueError(f"optimization.reference_point.{system}.{name} must be a positive number.")
+        out[name] = float(values[name])
+    return out
+
+
+def scaled(values: Dict[str, float], reference: Dict[str, float]) -> Dict[str, float]:
+    """Accuracy as it is; every cost divided by its reference. Values above 1 are kept."""
+    return {name: float(v) / reference[name] if name in reference else float(v) for name, v in values.items()}
+
+
+# ── Which generator proposes which trial ──────────────────────────────────────
+
+def generation_plan(num_sobol: int, num_iterations: int, allow_sobol_only: bool = False) -> List[str]:
+    """
+    The generator of every iteration: "sobol" for the first `num_sobol`, then "botorch".
+
+    `optimization.num_epochs` is the total number of iterations and
+    `optimization.num_trials` the number of Sobol iterations among them (the meaning
+    these two names have in HDnn-PIM-Opt). With num_epochs <= num_trials the loop
+    ends before the first model-based proposal: that is a quasi-random sweep, not a
+    Bayesian optimization, and it is refused unless `allow_sobol_only` says it is
+    intended (config: optimization.allow_sobol_only: true).
+    """
+    num_sobol, num_iterations = int(num_sobol), int(num_iterations)
+    if num_iterations <= 0:
+        raise ValueError(f"optimization.num_epochs must be positive; got {num_iterations}.")
+    if num_sobol < 0:
+        raise ValueError(f"optimization.num_trials must not be negative; got {num_sobol}.")
+    if num_iterations <= num_sobol and not allow_sobol_only:
+        raise ValueError(
+            f"The optimization never leaves Sobol sampling: num_epochs={num_iterations} iterations in total, "
+            f"of which the first num_trials={num_sobol} are Sobol. Set optimization.num_epochs above "
+            "optimization.num_trials to reach BoTorch, or set optimization.allow_sobol_only=true "
+            "if a quasi-random sweep is what you want."
+        )
+    return ["sobol" if i < num_sobol else "botorch" for i in range(num_iterations)]
+
+
+def signature(param: Dict[str, Any]) -> Tuple[Tuple[str, Any], ...]:
+    return tuple(sorted(param.items()))
+
+
+def first_untried(propose: Callable[[int], Dict[str, Any]], tried: set, attempts: int) -> Optional[Dict[str, Any]]:
+    """
+    The first of `attempts` proposals that is not in `tried`, or None.
+
+    A repeated design costs hours and says nothing about another design. Without this check
+    a failed trial blocks the search: the data has not changed, so the model proposes the
+    same design again.
+    """
+    for attempt in range(attempts):
+        param = propose(attempt)
+        if signature(param) not in tried:
+            return param
+    return None
+
+
+def _acquisition_class(acqf_name: str):
+    """The BoTorch acquisition class named in the config, or None with a warning."""
+    try:
+        from sim.flow.acqfManagerFactory import acqf_factory
+        return acqf_factory(acqf_name)
+    except Exception as exc:
+        logger.warning(
+            "optimization.acqf=%r could not be resolved (%s): BoTorch runs with Ax's default "
+            "acquisition function.", acqf_name, exc)
+        return None
 
 
 # ── Ax experiment setup ───────────────────────────────────────────────────────
 
-def _build_ax_client(
-    params_prop: List[Dict[str, Any]],
-    num_sobol_trials: int,
-    acqf_name: str,
-    seed: int = 42,
-) -> AxClient:
-    """
-    Construct an AxClient with a SOBOL → BOTORCH_MODULAR GenerationStrategy.
-    Objectives are set to maximise Hypervolume across all four metrics.
-    """
-    from ax.modelbridge.registry import Models as _Models
+def _build_ax_client(params_prop: List[Dict[str, Any]], objectives: List[str], accuracy_threshold: float) -> AxClient:
+    """An Ax experiment with these objectives. The loop attaches the trials itself (generation_plan)."""
+    from ax.service.ax_client import AxClient, ObjectiveProperties
 
-    try:
-        from dse_framework.flow.acqfManagerFactory import acqf_factory
-        botorch_acqf_class = acqf_factory(acqf_name)
-        model_kwargs = {
-            "torch_device": "cpu",
-            "botorch_acqf_class": botorch_acqf_class,
-        }
-    except Exception:
-        # Fall back to default qNEHVI if custom factory or module is unavailable
-        model_kwargs = {"torch_device": "cpu"}
-
-    cli = AxClient(
-        verbose_logging=False,
-        generation_strategy=GenerationStrategy(
-            [
-                GenerationStep(
-                    _Models.SOBOL,
-                    num_trials=num_sobol_trials,
-                    model_kwargs={"seed": seed},
-                ),
-                GenerationStep(
-                    _Models.BOTORCH_MODULAR,
-                    num_trials=-1,
-                    model_kwargs=model_kwargs,
-                ),
-            ]
-        )
-    )
-
-    # Suppress Ax ChoiceParameter warnings: explicitly set is_ordered
-    # (sort_values is not accepted by parameter_from_json; filter the warning instead)
     for p in params_prop:
         if p.get("type") == "choice":
             p.setdefault("is_ordered", p.get("value_type") == "int")
 
+    cli = AxClient(verbose_logging=False)
     with warnings.catch_warnings():
         warnings.filterwarnings("ignore", message=".*sort_values.*", module="ax.core.parameter")
-        # All objectives with their Ax ObjectiveProperties
         cli.create_experiment(
             parameters=params_prop,
             objectives={
-                AX_ACCURACY: ObjectiveProperties(minimize=False, threshold=0.0),
-                AX_ENERGY:   ObjectiveProperties(minimize=True,  threshold=1.0),
-                AX_TIMING:   ObjectiveProperties(minimize=True,  threshold=1.0),
-                AX_AREA:     ObjectiveProperties(minimize=True,  threshold=1.0),
+                name: ObjectiveProperties(minimize=False, threshold=accuracy_threshold) if name == "accuracy"
+                else ObjectiveProperties(minimize=True, threshold=1.0)
+                for name in objectives
             },
         )
     return cli
 
 
-# ── Metric conversion helpers ─────────────────────────────────────────────────
-
-def _raw_to_ax_dict(normed: Dict[str, float]) -> Dict[str, Tuple[float, float]]:
-    """Convert a normalised metrics dict to Ax's (mean, sem) tuple format."""
-    return {
-        AX_ACCURACY: (normed.get("accuracy", 0.0), 0.0),
-        AX_ENERGY:   (normed.get("energy_uj", 1.0),  0.0),
-        AX_TIMING:   (normed.get("timing_us", 1.0),  0.0),
-        AX_AREA:     (normed.get("area_mm2", 1.0),   0.0),
-    }
-
-
-# ── Gate checks ───────────────────────────────────────────────────────────────
-
-def _passes_gate1(accuracy: float, constraints: Dict[str, float]) -> bool:
-    """Gate 1: accuracy must meet the minimum threshold."""
-    return accuracy >= constraints.get("accuracy", 0.0)
-
-
-# ── Main BO loop ──────────────────────────────────────────────────────────────
+# ── Main loop ─────────────────────────────────────────────────────────────────
 
 def run_bo(
     args: DictConfig,
@@ -151,208 +168,170 @@ def run_bo(
     cwd: str,
     use_path2: bool = False,
     use_path3: bool = False,
-    top_module: str = "core",
+    top_module: str = "hd_top",
     eda_host: str = "EDA_SERVER_IP",
     eda_port: int = 5000,
+    evaluate_path1_fn: Optional[Callable] = None,
+    evaluate_hardware_fn: Optional[Callable] = None,
+    process_params_prop_fn: Optional[Callable] = None,
+    save_fn: Optional[Callable[[Dict[str, List]], None]] = None,
 ) -> Dict[str, List]:
     """
-    Execute the full multi-fidelity BO loop.
+    Run the exploration loop.
 
     Args:
-        args:           Hydra DictConfig (contains optimization, params_prop sections).
-        data_args:      Dataset config dict.
-        training_args:  Training config dict.
-        hardware_args:  Hardware flags dict (cnn, noise, temperature, etc.).
-        cwd:            HDnn-PIM-Opt working directory (for Evaluator).
-        use_path2:      If True, runs Path 2 EDA synthesis for configs passing Gate 1.
-        use_path3:      If True, runs Path 3 gate-level simulation (VCS + PtPX) after
-                        Path 2 succeeds. No hex data transfer required — the testbench
-                        uses LFSR-generated patterns. Requires use_path2=True.
-        top_module:     Synthesis and simulation scope: 'core' (full wrapper) or
-                        'hd_top' (HD core only). Controls TCL elaboration and VCS TB.
-        eda_host:       EDA Server IP/hostname (used only when use_path2=True).
-        eda_port:       EDA Server port.
+        args:           Hydra config with the sections optimization and params_prop.
+        data_args, training_args, hardware_args: settings of the software model.
+        cwd:            HDnn-PIM-Opt working directory.
+        use_path2:      synthesize every design that passes the accuracy constraint.
+        use_path3:      also simulate it (contains Path 2).
+        top_module:     top module the EDA server synthesizes.
+        save_fn:        called with the history after every trial, so that an interrupted run keeps it.
+        other *_fn:     replacements of the evaluators and of the parameter-space reader (tests).
 
     Returns:
-        A history dict with lists of observed values:
-        {"accuracy", "energy_uj", "timing_us", "area_mm2", "hv", "param"}
+        A dict of equally long lists, one entry per completed trial: `param`, the objective
+        values, `hv` (hypervolume so far; None if it could not be computed), `generator`,
+        `path1` (all numbers of the software model), `hardware` (all numbers of the server or
+        None) and `provenance`. `failed` lists the trials that gave no objective values:
+        {"param", "generator", "stage", "reason"}.
+
+    Raises:
+        ValueError: the configured loop would never leave Sobol sampling, or a reference
+                    value is missing.
     """
-    from dse_framework.utils import set_seed
-    from sim.flow.utils import process_params_prop
-    from dse_framework.evaluators.path1_software import evaluate_path1
-    from dse_framework.evaluators.path2_hardware import evaluate_path2, evaluate_path3
-
-    set_seed(args["seed"])
-
     opt_cfg = args["optimization"]
-    constraints: Dict[str, float] = opt_cfg.get("constraints", {})
-    num_sobol: int = int(opt_cfg["num_trials"])
-    num_epochs: int = int(opt_cfg["num_epochs"])
-    acqf_name: str = opt_cfg["acqf"]
+    accuracy_threshold = float((opt_cfg.get("constraints") or {}).get("accuracy", 0.0))
+    mode = evaluation_mode(use_path2, use_path3)
+    objectives = list(OBJECTIVES[mode])
+    # Checked before the heavy imports: a misconfigured loop stops at once.
+    plan = generation_plan(opt_cfg["num_trials"], opt_cfg["num_epochs"], bool(opt_cfg.get("allow_sobol_only", False)))
+    reference = reference_point(opt_cfg, mode)
+    seed = int(args["seed"])
 
-    # Build normalizer with design-space upper bounds as initial base
-    normalizer = DynamicNormalizer(
-        upper_bound_constraints={
-            "energy_uj": 5000.0,   # Initial fallback base (uJ)
-            "timing_us": 500.0,    # Initial fallback base (us)
-            "area_mm2": 5.0,       # Initial fallback base (mm^2)
-        }
-    )
+    import torch
+    from ax.core.observation import ObservationFeatures
+    from ax.modelbridge import Models
+    from ax.modelbridge.modelbridge_utils import observed_hypervolume
+    from tqdm import tqdm
 
-    params_prop = process_params_prop(args["params_prop"])
-    cli = _build_ax_client(params_prop, num_sobol, acqf_name, seed=args["seed"])
+    from dse_framework.utils import set_seed
+    if process_params_prop_fn is None:
+        from sim.flow.utils import process_params_prop as process_params_prop_fn
+    if evaluate_path1_fn is None:
+        from dse_framework.evaluators.path1_software import evaluate_path1 as evaluate_path1_fn
+    if evaluate_hardware_fn is None:
+        from dse_framework.evaluators.hardware import evaluate_hardware as evaluate_hardware_fn
 
-    history: Dict[str, List] = {
-        # Final stitched objectives (used for Pareto / HV)
-        "accuracy": [], "energy_uj": [], "timing_us": [],
-        "area_mm2": [], "hv": [], "param": [],
-        # Path 1 raw metrics (software simulation)
-        "p1_accuracy": [], "p1_energy_uj": [], "p1_timing_us": [], "p1_area_mm2": [],
-        # Path 2 raw ASIC metrics (EDA synthesis)
-        "p2_area_um2": [], "p2_timing_slack_ns": [],
-        "p2_clock_period_ns": [], "p2_dynamic_power_mw": [],
-        # Path 3 raw VCS / PtPX metrics
-        "p3_execution_cycles": [], "p3_dynamic_power_mw": [],
-    }
+    params_prop = process_params_prop_fn(args["params_prop"])
+    tunable = {p["name"] for p in params_prop if p.get("type") != "fixed"}
+    set_seed(seed)
+    cli = _build_ax_client(params_prop, objectives, accuracy_threshold)
+    botorch_kwargs: Dict[str, Any] = {"torch_device": torch.device("cpu")}
+    acquisition = _acquisition_class(opt_cfg["acqf"])
+    if acquisition is not None:
+        botorch_kwargs["botorch_acqf_class"] = acquisition
 
-    for iteration in tqdm(range(num_epochs), desc="BO Iterations"):
-        # ── Generate next candidate ──────────────────────────────────────────
-        set_seed(args["seed"])
-        if iteration < num_sobol:
-            model = Models.SOBOL(
-                experiment=cli.experiment,
-                data=cli.experiment.fetch_data(),
-            )
-        else:
-            model = Models.BOTORCH_MODULAR(
-                experiment=cli.experiment,
-                data=cli.experiment.fetch_data(),
-                torch_device=torch.device("cpu"),
-            )
+    history: Dict[str, List] = {name: [] for name in objectives}
+    history.update({name: [] for name in ("param", "hv", "generator", "path1", "hardware", "provenance", "failed")})
+    tried: set = set()
+    sobol_points = 0
 
-        gen_run = model.gen(1)
-        param = gen_run.arms[0].parameters
+    def propose(generator: str, attempt: int) -> Dict[str, Any]:
+        nonlocal sobol_points
+        data = cli.experiment.fetch_data()
+        if generator == "sobol":
+            # A Sobol generator is built for every point; `init_position` makes it return the next one.
+            model = Models.SOBOL(experiment=cli.experiment, data=data, seed=seed, init_position=sobol_points)
+            sobol_points += 1
+            return model.gen(1).arms[0].parameters
+        set_seed(seed + len(tried) + attempt)
+        model = Models.BOTORCH_MODULAR(experiment=cli.experiment, data=data, **botorch_kwargs)
+        # Failed designs have no data. As pending points they give the acquisition function no
+        # reason to propose them, or designs next to them, again.
+        # Ax rewrites the objects it is given, so every objective gets its own copies.
+        pending = {name: [ObservationFeatures(parameters=dict(entry["param"])) for entry in history["failed"]]
+                   for name in objectives} if history["failed"] else None
+        return model.gen(1, pending_observations=pending).arms[0].parameters
+
+    def next_design(generator: str) -> Optional[Dict[str, Any]]:
+        return first_untried(lambda attempt: propose(generator, attempt), tried, MAX_PROPOSALS[generator])
+
+    for iteration in tqdm(range(len(plan)), desc="BO Iterations"):
+        # The model needs data: as long as no trial has completed, sampling goes on.
+        generator = plan[iteration] if history["param"] else "sobol"
+        param = next_design(generator)
+        if param is None and generator == "botorch":
+            generator = "sobol"
+            param = next_design(generator)
+        if param is None:
+            logger.warning("No untried design found: stopping after %d designs.", len(tried))
+            break
+        tried.add(signature(param))
         _, trial_idx = cli.attach_trial(param)
-        logger.info(f"[Trial {trial_idx}] {_format_trial_params(param, params_prop)}")
+        logger.info("[Trial %d] %s: %s", trial_idx, generator,
+                    ", ".join(f"{k}={v}" for k, v in sorted(param.items()) if k in tunable))
 
-        # ── Path 1: Software Simulation ──────────────────────────────────────
-        set_seed(args["seed"])
-        data_args_trial = {**data_args, "seed": args["seed"]}
+        def fail(stage: str, reason: str) -> None:
+            logger.warning("[Trial %d] failed at %s: %s", trial_idx, stage, reason)
+            cli.log_trial_failure(trial_idx)
+            history["failed"].append({"param": param, "generator": generator, "stage": stage, "reason": reason})
+            if save_fn:
+                save_fn(history)
+
+        # ── Path 1: software model ───────────────────────────────────────────
+        set_seed(seed)   # the same training seed for every design
         try:
-            p1_result = evaluate_path1(
-                param, data_args_trial, training_args, hardware_args, cwd,
-                logger_override=logger,
-                evaluator_logger=_sim_logger,
-            )
+            path1 = evaluate_path1_fn(param, {**data_args, "seed": seed}, training_args, hardware_args, cwd,
+                                      logger_override=logger, evaluator_logger=_sim_logger)
         except Exception as exc:
-            logger.error(f"[Trial {trial_idx}] Path 1 failed: {exc}")
-            cli.log_trial_failure(trial_idx)
+            fail("path1", f"{type(exc).__name__}: {exc}")
+            continue
+        if not path1["accuracy"] >= accuracy_threshold:   # also true for nan
+            fail("accuracy", f"accuracy {path1['accuracy']:.4f} is below {accuracy_threshold:.4f}")
             continue
 
-        accuracy = p1_result["accuracy"]
-
-        # Gate 1 check
-        if not _passes_gate1(accuracy, constraints):
-            logger.info(
-                f"[Trial {trial_idx}] GATE 1 FAILED: accuracy={accuracy:.4f} "
-                f"< threshold={constraints.get('accuracy', 0.0):.4f}"
-            )
-            cli.log_trial_failure(trial_idx)
-            continue
-
-        # ── Path 2 (optional): Hardware Synthesis ────────────────────────────
-        if use_path2:
-            p2_result = evaluate_path2(
-                param, trial_idx, accuracy,
-                data_args, training_args, hardware_args, cwd,
-                hd_model=p1_result.get("hd_model"),
-                top_module=top_module,
-                eda_host=eda_host, eda_port=eda_port,
-            )
-            if p2_result["status"] != "success":
-                logger.warning(f"[Trial {trial_idx}] GATE 2 FAILED: Path 2 returned {p2_result['status']}.")
-                cli.log_trial_failure(trial_idx)
+        # ── Path 2 / Path 3: the HD core on the EDA server ───────────────────
+        hardware = None
+        measured = dict(path1)
+        if mode != "software":
+            try:
+                hardware = evaluate_hardware_fn({**param, "top_module": top_module}, simulate=use_path3,
+                                                eda_host=eda_host, eda_port=eda_port)
+            except Exception as exc:
+                fail("hardware", f"{type(exc).__name__}: {exc}")
                 continue
-            raw_metrics = p2_result["metrics"]
+            if hardware["status"] != "success":
+                fail("hardware", f"{hardware['eda_status']}: {hardware['reason']}")
+                continue
+            measured = {"accuracy": path1["accuracy"], **hardware["metrics"]}
+        values = {name: measured.get(name) for name in objectives}
+        missing = [name for name, value in values.items() if value is None]
+        if missing:
+            fail("hardware", f"not measured: {', '.join(missing)}")
+            continue
 
-            # Store Path 2 raw ASIC metrics in history (always available after Gate 2)
-            _asic = p2_result.get("_asic_metrics", {})
-            history["p2_area_um2"].append(_asic.get("area_um2", None))
-            history["p2_timing_slack_ns"].append(_asic.get("timing_slack_ns", None))
-            history["p2_clock_period_ns"].append(_asic.get("clock_period_ns", None))
-            history["p2_dynamic_power_mw"].append(_asic.get("dynamic_power_mw", None))
-
-            # ── Path 3 (optional): Gate-Level Simulation ─────────────────────
-            # Gate 2 has already passed (Path 2 succeeded). Run VCS + PtPX to
-            # get cycle-accurate timing and precise dynamic power.
-            if use_path3:
-                p3_result = evaluate_path3(
-                    param, trial_idx, accuracy,
-                    path2_asic_metrics=_asic,
-                    data_args=data_args,
-                    training_args=training_args,
-                    hardware_args=hardware_args,
-                    cwd=cwd,
-                    hd_model=p1_result.get("hd_model"),
-                    top_module=top_module,
-                    eda_host=eda_host,
-                    eda_port=eda_port,
-                )
-                if p3_result.get("status") == "success":
-                    raw_metrics = p3_result["metrics"]
-                    _vcs = p3_result.get("_vcs_metrics", {})
-                    history["p3_execution_cycles"].append(_vcs.get("execution_cycles", None))
-                    history["p3_dynamic_power_mw"].append(_vcs.get("dynamic_power_mw", None))
-                    logger.info(f"[Trial {trial_idx}] Path 3 success — upgraded to VCS+PtPX metrics.")
-                else:
-                    history["p3_execution_cycles"].append(None)
-                    history["p3_dynamic_power_mw"].append(None)
-                    logger.warning(
-                        f"[Trial {trial_idx}] Path 3 failed — keeping Path 2 metrics as fallback."
-                    )
-            else:
-                history["p3_execution_cycles"].append(None)
-                history["p3_dynamic_power_mw"].append(None)
-        else:
-            raw_metrics = p1_result  # Use Path 1 metrics directly
-            # Keep all history lists equal length when Path 2/3 are disabled
-            for _k in ("p2_area_um2", "p2_timing_slack_ns", "p2_clock_period_ns",
-                       "p2_dynamic_power_mw", "p3_execution_cycles", "p3_dynamic_power_mw"):
-                history[_k].append(None)
-
-        # ── Normalise & report to Ax ─────────────────────────────────────────
-        normalizer.update(raw_metrics)
-        normed = normalizer.normalize(raw_metrics)
-        ax_data = _raw_to_ax_dict(normed)
-        cli.complete_trial(trial_idx, raw_data=ax_data)
-
-        # ── Track history ────────────────────────────────────────────────────
-        history["accuracy"].append(raw_metrics["accuracy"])
-        history["energy_uj"].append(raw_metrics["energy_uj"])
-        history["timing_us"].append(raw_metrics["timing_us"])
-        history["area_mm2"].append(raw_metrics["area_mm2"])
+        # ── Report ───────────────────────────────────────────────────────────
+        # Standard error None = unknown: the accuracy of one design varies by 2 to 5 points
+        # with the training seed, so it must not be declared noise-free. Ax accepts known and
+        # unknown noise only for all objectives together.
+        cli.complete_trial(trial_idx, raw_data={k: (v, None) for k, v in scaled(values, reference).items()})
+        for name, value in values.items():
+            history[name].append(value)
         history["param"].append(param)
-        history["p1_accuracy"].append(p1_result["accuracy"])
-        history["p1_energy_uj"].append(p1_result.get("energy_uj"))
-        history["p1_timing_us"].append(p1_result.get("timing_us"))
-        history["p1_area_mm2"].append(p1_result.get("area_mm2"))
-
-        # ── Hypervolume ──────────────────────────────────────────────────────
+        history["generator"].append(generator)
+        history["path1"].append(path1)
+        history["hardware"].append(hardware and hardware["server"])
+        history["provenance"].append(hardware and hardware["provenance"])
         try:
-            hv_model = Models.BOTORCH_MODULAR(
-                experiment=cli.experiment,
-                data=cli.experiment.fetch_data(),
-            )
-            hv = observed_hypervolume(hv_model)
-        except Exception:
-            hv = 0.0
+            hv = observed_hypervolume(Models.BOTORCH_MODULAR(experiment=cli.experiment,
+                                                             data=cli.experiment.fetch_data(), **botorch_kwargs))
+        except Exception as exc:
+            logger.warning("[Trial %d] hypervolume not computed: %s", trial_idx, exc)
+            hv = None
         history["hv"].append(hv)
-
-        logger.info(
-            f"[Iter {iteration}] acc={raw_metrics['accuracy']:.4f}, "
-            f"energy={raw_metrics['energy_uj']:.2f}uJ, "
-            f"timing={raw_metrics['timing_us']:.2f}us, "
-            f"area={raw_metrics['area_mm2']:.4f}mm^2, HV={hv:.4f}"
-        )
+        if save_fn:
+            save_fn(history)
+        logger.info("[Trial %d] %s, HV=%s", trial_idx, ", ".join(f"{k}={v:.4g}" for k, v in values.items()), hv)
 
     return history

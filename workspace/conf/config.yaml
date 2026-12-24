@@ -1,22 +1,12 @@
+# Settings of run_exploration.py (Hydra) and, for data / training / hardware / seed, of run_experiments.py.
 hydra:
   job:
     chdir: true
 
-profile: false
-
 seed: 42
 
 defaults:
-  - params_prop: cimloop
-  - evaluator: cimloop
-
-flow:
-  # - pretrain
-  - evaluator
-  # - optimization
-  # - sweep
-  # - plot_param
-  # - data_collect
+  - params_prop: cimloop    # the search space: conf/params_prop/cimloop.yaml
 
 data:
   dataset: mnist
@@ -25,117 +15,57 @@ data:
   num_workers: 0
   train_ratio: 0.8
 
+# Training and test settings of Path 1 (the accuracy number). Delay and area do not depend on them;
+# energy changes by about 0.01 % (the RRAM energy term uses the trained weight statistics).
+#
+#   cnn_epochs  epochs of CNN training (Adam, cnn_lr) with a temporary classifier head of width inner_dim
+#   hd_epochs   passes of HD retraining over the training set, after the one-pass initialisation
+#   num_tests   how many times the whole test set is classified through the noisy RRAM model;
+#               the reported accuracy is the mean of these runs. 0 gives accuracy = nan.
+#
+# 1 / 1 / 1 is the setting this file had when the results in results/dse_merged_p1p2p3.json were
+# produced (2026-03-08); it was 0 / 0 / 0 (accuracy nan) from 2026-03-11 until this change.
+# Measured with 1 / 1 / 1 on MNIST (2026-12-23, six designs, five seeds each): the accuracy of one
+# design has a standard deviation of 2 to 5 percentage points across seeds, and the means of the
+# six designs lie within 4 points of each other, so compare designs on the mean of several seeds.
+# The same seed gives the same accuracy only with the same number of CPU threads.
+# One evaluation took 4 to 8 minutes at hd_dim 2048 and 24 to 36 minutes at hd_dim 4096 in the
+# recorded runs. For energy, delay and area alone, set all three to 0: about 1 minute per
+# evaluation, accuracy nan.
+# The upstream HDnn-PIM-Opt defaults are 10 / 10 / 5.
 training:
-  devices: 
+  devices:
     - cpu
-  cnn_epochs: 0 # mnist: 10, cifar10: 30
+  cnn_epochs: 1 # mnist: 10, cifar10: 30
   cnn_lr: 0.05 # mnist: 0.05, cifar10: 0.01
-  hd_epochs: 0 # mnist: 10, cifar10: 15
+  hd_epochs: 1 # mnist: 10, cifar10: 15
   hd_lr: 1.0
-  num_tests: 0
+  num_tests: 1
 
+# Switches of the software model (Path 1). They do not reach the EDA server.
 hardware:
   type: cimloop
-  # type: analytical
   noise: true
   temperature: 300
   power: energy
   cnn: true
-  # synth_mode: slow   # EDA synthesis mode: slow (full PatterNet) | fast (PatterNet blackbox)
-  # top_module: core   # Synthesis/simulation scope: core (full wrapper) | hd_top (HD core only)
-  # Note: synth_mode and top_module are independent axes:
-  #   synth_mode=fast  → PatterNet omitted from RTL analysis (blackbox) regardless of top_module
-  #   top_module=core  → DC elaborates 'core'; Path 3 uses tb_core_timing.sv
-  #   top_module=hd_top → DC elaborates 'hd_top'; Path 3 uses tb_hd_top_timing.sv
-
-metrics:
-  - accuracy
-  - power
-  - performance
-  - area
-
-pretrain:
-  epochs: 100
 
 optimization:
-  num_trials: 10
-  num_epochs: 2
+  num_trials: 10            # quasi-random (Sobol) trials at the start
+  num_epochs: 40            # trials in total; must be larger than num_trials
   acqf: qNoisyExpectedHypervolumeImprovement
-  metrics_file: cifar10-random-50
-  constrained: true
-  threshold_schedule: static # Choices: static | linear | exponential
-  # If set, the constraint schedule reaches final targets by this iteration index
-  # (0-based, absolute across the BO loop). After this point, constraints remain fixed.
-  # Leave as null to finish at the last iteration.
-  threshold_schedule_final_iter: 39
   constraints:
-    accuracy: 0.5
-    power: 0.5
-    performance: 0.5
-    area: 0.2
-  # preference:
-  #   accuracy: 0.4
-  #   power: 0.2
-  #   performance: 0.2
-  #   area: 0.2
-
-# sweep:
-#   interval: 5
-#   metrics_file: sweep
-#   accept_rate: 0.02
-
-evaluator:
-  param:
-    hd_dim: 4000
-    # npe1: 214
-    # npe2: 60
-    reram_size: 256
-    # f1: 200
-    # d1: 128
-    # kron: false
-    frequency: 2e8
-    out_channels_1: 64
-    kernel_size_1: 7
-    stride_1: 2
-    padding_1: 0
-    dilation_1: 1
-    cnn_x_dim_1: 8
-    cnn_y_dim_1: 8
-    out_channels_2: 64
-    kernel_size_2: 3
-    stride_2: 1
-    padding_2: 0
-    dilation_2: 1
-    cnn_x_dim_2: 4
-    cnn_y_dim_2: 4
-    encoder_x_dim: 8
-    encoder_y_dim: 8
-    inner_dim: 4092
-
-plot_param:
-  var_param:
-    hd_dim:
-      - 512
-      - 1024
-      - 2048
-      - 3072
-      - 4096
-      - 5120
-      - 6144
-      - 7168
-      - 8192
-    d1:
-      - 32
-      - 32
-      - 64
-      - 64
-      - 64
-      - 64
-      - 64
-      - 64
-      - 64
-
-data_collect:
-  output_file: hdnn-pim.csv # absolute path if from checkpoint
-
-
+    accuracy: 0.5           # a design below this gets no hardware job and counts as failed
+  # The largest value of interest of each cost. Costs are divided by it, and it is the reference
+  # point of the hypervolume. Path 1 and the HD core are two systems, so each has its own values:
+  # the software model gave 14 to 227 uJ, 44 to 470 us and 105 to 1749 mm^2 over the 68 designs in
+  # results/software_model/ppa_sweep.csv.
+  reference_point:
+    software_model:
+      energy_uj: 250
+      timing_us: 500
+      area_mm2: 1750
+    hd_core:
+      energy_uj: 1.0
+      timing_us: 50
+      area_mm2: 0.5

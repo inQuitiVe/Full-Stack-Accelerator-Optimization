@@ -1,15 +1,68 @@
 #!/usr/bin/env python3
 """Stand-in for VCS. It compiles nothing.
 
-It writes a `simv` that prints a made-up cycle count in the testbenches' format.
-FAKE_VCS: "ok" (default) or "crash" (exit 1, no simv).
+It writes a `simv` that prints a made-up log in the format of docs/hardware_interface.md
+(1000 cycles per inference = 80 feature loading + 905 search + 13 predict + 2 read-out).
+When the testbench is compiled with +define+TB_SAIF, simv also writes reports/activity.saif.
+
+FAKE_VCS selects the behaviour:
+  ok       (default) a passing run; no clock period line in the log
+  clock    a passing run that also prints the clock period of tb_macros.svh
+  fail     the testbench reports a wrong prediction (TB_RESULT: FAIL; simv still exits 0, as VCS does)
+  timeout  the testbench reports a timeout
+  legacy   a cycle count without a verdict (no TB_RESULT line)
+  crash    exit 1, no simv
+The start-state files of the gate-level simulation must exist, as the real tool needs them.
 """
 import os
+import re
 import sys
 from pathlib import Path
 
-if os.environ.get("FAKE_VCS", "ok") == "crash":
+mode = os.environ.get("FAKE_VCS", "ok")
+if mode == "crash":
     sys.exit("fake vcs: simulated crash")
-simv = Path(sys.argv[sys.argv.index("-o") + 1])
-simv.write_text("#!/bin/sh\necho '  COMPUTE CYCLES      : 1000  (ENC_PRELOAD -> oFIFO result)'\n")
+
+args = sys.argv[1:]
+for arg in args:
+    if arg.startswith("+vcs+initreg+config+"):
+        config = Path(arg[len("+vcs+initreg+config+"):])
+        if not config.read_text().startswith("defaultvalue x\ntree "):
+            sys.exit("fake vcs: unexpected initreg config: " + config.read_text())
+        break
+else:
+    sys.exit("fake vcs: no +vcs+initreg+config+<file> argument")
+sdf = [args[i + 1] for i, arg in enumerate(args) if arg == "-sdf"]
+if not sdf or not Path(sdf[0].split(":")[-1]).exists():
+    sys.exit("fake vcs: no -sdf <typ:instance:file> argument with an existing file")
+if "+define+TSMC_INITIALIZE_MEM" in args and not list(Path(".").glob("*_initial.cde")):
+    sys.exit("fake vcs: TSMC_INITIALIZE_MEM without memory start contents")
+
+CYCLES = [("LOAD_WEIGHTS", 160, 16), ("ENC_PRELOAD", 132, 1), ("ENC_SEG", 1544, 4), ("LOAD_CLASSES", 960, 160),
+          ("LOAD_FEATURES", 80, 8), ("HAM_SEG", 905, 4), ("PRED", 13, 1), ("READ_RESULT", 2, 1)]
+lines = ["TB_CONFIG hv_length=4096 hv_seg_width=64 hv_words=64 classes=10 target_class=3 clk_period_ns=fake"]
+if mode == "legacy":
+    lines = ["  INFERENCE CYCLES    : 1000"]
+elif mode == "fail":
+    lines += ["TB_ERROR: prediction mismatch in inference 0: got word 0 (label 0, margin 0), expected label 3 (cycle 4808)",
+              "TB_RESULT: FAIL"]
+elif mode == "timeout":
+    lines += ["TB_ERROR: TIMEOUT waiting for the prediction word (cycle 500005)", "TB_RESULT: FAIL"]
+else:
+    lines += ["TB_CYCLES %-18s total=%d instructions=%d" % row for row in CYCLES]
+    lines += ["TB_PREDICTION label=3 margin=982 word=00000000000063d6 expected_label=3 expected_margin=982",
+              "TB_OFIFO words_total=65 query_words=64 prediction_words=1",
+              "TB_WINDOW start_ns=0.000 stop_ns=5000.000 cycles=1004.0 inferences=1",
+              "  INFERENCE CYCLES    : 1000  (first feature word accepted -> prediction word on oFIFO)",
+              "  COMPUTE CYCLES      : 920  (HAM_SEG + PRED + READ_BUF, feature loading excluded)"]
+    if mode == "clock":
+        period = re.search(r"`define TB_CLK_PERIOD_NS\s+([0-9.]+)", Path("verilog/tb/tb_macros.svh").read_text()).group(1)
+        lines += ["  Clock period        = %s ns" % period]
+    lines += ["TB_RESULT: PASS"]
+
+script = "#!/bin/sh\ncat <<'LOG'\n" + "\n".join(lines) + "\nLOG\n"
+if "+define+TB_SAIF" in args and mode not in ("legacy", "fail", "timeout"):
+    script += "echo '(SAIFILE (DURATION 5020.00))' > reports/activity.saif\n"
+simv = Path(args[args.index("-o") + 1])
+simv.write_text(script)
 simv.chmod(0o755)

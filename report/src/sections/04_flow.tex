@@ -1,0 +1,21 @@
+\section{Evaluation Flow}
+\label{sec:flow}
+
+The flow evaluates one parameter set in up to three stages (Fig.~\ref{fig:flow}).
+
+\emph{Path~1, software model.} PyTorch trains and tests the CNN and the HD classifier and returns the accuracy with a software encoder, which Section~\ref{sec:accuracy} compares with that of the core. CiMLoop and Timeloop estimate energy, latency and area of the full HDnn-PIM system. A design below an accuracy limit stops here.
+
+\emph{Path~2, synthesis.} The server translates the parameter set into a header and a synthesis script and runs Design Compiler. The job ends with an error if a cell does not link, if the tool prints an error message, or if a requested option is not accepted. A design with negative slack stops here.
+
+\emph{Path~3, gate-level simulation.} VCS simulates the netlist with the cell delays from synthesis. The testbench runs one inference and compares the prediction and its distance margin with the expected values. Design Compiler then computes the power from the switching activity of that inference.
+
+A client and a job server exchange one line of JSON per message, so the RTL, the libraries and the reports never leave the server. Every reply carries digests of the parameters, the scripts and the netlist. The server names no RTL file or library: the hardware project on the server describes itself in two configuration files.
+
+The two sides answer different questions, so the flow does not add their numbers. Path~1 covers the convolutional layers and a class search in RRAM. Paths~2 and~3 measure the HD core, which searches its own class memory. For the HD core,
+\begin{equation}
+T = N\,T_\mathrm{clk}, \qquad E = P\,T,
+\label{eq:energy}
+\end{equation}
+where $N$ is the simulated cycle count of one inference, $T_\mathrm{clk}$ the clock period and $P$ the sum of dynamic and leakage power.
+
+A Bayesian optimizer (Ax) can choose the parameter sets instead of a fixed list. The results in this report come from fixed lists.

@@ -1,0 +1,9 @@
+\section{Background}
+
+\subsection{The HD core of HDnn-PIM}
+The HD core receives a vector of 8-bit features and classifies it in three steps. The \emph{encoder} cuts the features into segments. It multiplies each segment with binary weights in two stages of adder trees and keeps the signs, which gives 64 bits of a binary \emph{hypervector} per segment. For the same input, a shorter hypervector therefore means longer segments. The \emph{search} unit counts the bits in which the hypervector differs from the stored hypervector of each class. The \emph{prediction} is the class with the smallest distance. A \emph{training} unit updates the class hypervectors on the chip. Memories hold features, weights and classes, and a controller executes the instructions that load, encode, search and predict.
+
+The convolutional network in front of the HD core and the resistive memory (RRAM) of HDnn-PIM, which follows the processing-in-memory approach~\cite{mutlu2022modern}, are outside this core. The software model covers them.
+
+\subsection{Related work}
+Timeloop~\cite{parashar2019timeloop} and CiMLoop~\cite{andrulis2024cimloop} evaluate architectures and mappings analytically. HierCGRA~\cite{chen2024hiercgra} explores architectures with synthesis in the loop for a fixed tool setting. Sun et al.~\cite{sun2022correlated} and REMOTune~\cite{zheng2023boosting} tune tool parameters for a fixed design. Yang et al.~\cite{yang2024multi} optimize software and hardware parameters of HD processing in memory in a software model. This report explores the hardware sizes of one HD core with synthesis and gate-level simulation.

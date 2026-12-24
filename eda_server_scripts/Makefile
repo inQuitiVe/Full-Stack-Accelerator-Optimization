@@ -1,203 +1,189 @@
 # =============================================================================
-# Makefile — Full-Stack DSE EDA Automation
+# Makefile — synthesis and gate-level simulation of the hardware project
 #
-# Location on server: ~/workspace/full-stack-opt/Makefile
-# Invoked by eda_server.py via subprocess.run(["make", "synth", "SYNTH_MODE=...", "TOP_MODULE=..."])
-#
-# All EDA tools are run with CWD = ../fsl-hd/ so that TCL scripts inside
-# fsl-hd/tcl/ can reference RTL, libraries, and reports with short relative paths.
+# Invoked by eda_server.py: make synth|sim SYNTH_MODE=... TOP_MODULE=...
 #
 # Targets:
-#   synth   : Run Design Compiler (Path 2 — PPA estimation)
-#   sim     : Run VCS gate-level simulation (Path 3 — cycle-accurate metrics)
-#   clean   : Remove all DSE-generated artifacts from fsl-hd/
+#   synth   : Design Compiler synthesis (Path 2)
+#   sim     : VCS gate-level simulation of the synthesized netlist (Path 3),
+#             then `power` when the testbench wrote switching activity
+#   power   : Design Compiler report_power with the simulated activity (SAIF)
+#   clean   : remove the generated files
 #
-# Runtime variables (passed by eda_server.py; must match between synth and sim):
-#   SYNTH_MODE ?= slow     EDA synthesis mode: slow (full RTL) | fast (blackbox)
-#   TOP_MODULE ?= core     Synthesis/simulation scope:
-#                            core   → tb_core_timing.sv  (full wrapper)
-#                            hd_top → tb_hd_top_timing.sv (HD core only)
+# Variables (SYNTH_MODE and TOP_MODULE must be the same for synth and sim):
+#   FSO_HW_DIR ?= ../fsl-hd  the hardware project (docs/hardware_interface.md)
+#   TOP_MODULE ?= hd_top     synthesis top: hd_top | core
+#   SYNTH_MODE ?= fast       fast | slow, for top modules that have a black box
+#   ACTIVITY   ?= saif       saif | vcd | none: activity of the inference window
+#   INIT_VALUE ?= 0          start value of the netlist's registers: 0 | 1 | "random <seed>"
+#   INIT_MEM   ?= zero       start contents of the memory macros: zero | random
+#   SIM_EXTRA  ?=            extra VCS arguments, e.g. +define+TB_NUM_CLASSES=64
 #
-# Note: Path 3 uses LFSR-based testbenches — NO hex data file transfer needed.
-#
-# Prerequisites (adapt to your EDA environment):
-#   dc_shell, vcs must be on $PATH.
-#   SNPSLMD_LICENSE_FILE must point to your Synopsys license server.
-#   PATTERNET_DIR must point to the patternet_update checkout if it is not next to fsl-hd/.
+# Prerequisites: dc_shell and vcs on $PATH, SNPSLMD_LICENSE_FILE set.
 # =============================================================================
 
 # Recipes use pipefail (bash): without it, `dc_shell | tee` succeeds even when dc_shell fails.
 SHELL := /bin/bash
 
-# ── Runtime Variables ─────────────────────────────────────────────────────────
-# Defaults can be overridden: make sim SYNTH_MODE=fast TOP_MODULE=hd_top
-SYNTH_MODE  ?= slow
+SYNTH_MODE  ?= fast
 TOP_MODULE  ?= hd_top
+ACTIVITY    ?= saif
+INIT_VALUE  ?= 0
+INIT_MEM    ?= zero
+SIM_EXTRA   ?=
+# Threads of one Design Compiler run. Four threads shortened the job of the reference
+# configuration only from 678 to 598 s, so the cores are better used for other jobs.
+export DC_MAX_CORES ?= 1
 
-# Waveform format for VCS dump (optional).
-#   vcd  (default) : standard VCD; tb uses $dumpvars (always available).
-#   fsdb           : FSDB via VCS -kdb; tb uses $fsdbDumpvars (requires Verdi PLI).
-DUMP_FORMAT ?= vcd
-
-# ── Directory References (relative to this Makefile = full-stack-opt/) ────────
-FSL_HD     := $(abspath ../fsl-hd)
-REPORTS    := $(FSL_HD)/reports
-INCLUDE    := $(FSL_HD)/verilog/include
-TCL_SCRIPT := $(abspath ./dc/synth_dse.tcl)
-TB_DIR     := $(FSL_HD)/verilog/tb
+# ── Directories ───────────────────────────────────────────────────────────────
+SCRIPTS := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))
+ifeq ($(strip $(FSO_HW_DIR)),)
+  HW    := $(abspath $(SCRIPTS)/../fsl-hd)
+else
+  HW    := $(abspath $(FSO_HW_DIR))
+endif
+REPORTS    := $(HW)/reports
+INCLUDE    := $(HW)/verilog/include
+TB_DIR     := $(HW)/verilog/tb
+TCL_SCRIPT := $(SCRIPTS)/dc/synth_dse.tcl
 NETLIST    := $(REPORTS)/synth_netlist.v
+# Delays for the gate-level simulation, always at the typical corner (dc/netlist_sdf.tcl).
+# Not the SDF the synthesis script writes at its own corner.
+SDF        := $(REPORTS)/gate_sim_typ.sdf
+SAIF_FILE  := $(REPORTS)/activity.saif
 
-# RTL and memory models needed to elaborate the synthesized netlist
-HDL_DIR    := $(FSL_HD)/verilog/hdl
-RF_LIB     := $(FSL_HD)/mem_rf
+# The hardware project names its testbench and simulation models for $(TOP_MODULE):
+#   SIM_TOP      testbench module; it instantiates the netlist as `dut`
+#   SIM_TB       testbench file
+#   SIM_MODELS   simulation models of the standard cells and memory macros
+#   SIM_WRAPPERS RTL files <module>.sv, added when the netlist lacks <module>
+-include $(HW)/flow_config.mk
 
-# ── Activity file & VCS flags based on DUMP_FORMAT ───────────────────────────
-ifeq ($(DUMP_FORMAT),fsdb)
-  ACTIVITY     := $(REPORTS)/activity.fsdb
-  # -kdb enables Verdi database (FSDB) support; +define+DUMP_FSDB activates
-  # $fsdbDumpvars in the testbench.  NOVAS_HOME must be set in the environment.
-  VCS_DUMP_OPT := -kdb -debug_access+all +define+DUMP_FSDB
+# ── Activity of the inference window ──────────────────────────────────────────
+ifeq ($(ACTIVITY),saif)
+  VCS_ACT_OPT := +define+TB_SAIF
+else ifeq ($(ACTIVITY),vcd)
+  VCS_ACT_OPT := +define+TB_VCD
 else
-  ACTIVITY     := $(REPORTS)/activity.vcd
-  VCS_DUMP_OPT :=
+  VCS_ACT_OPT :=
 endif
 
-# ── Testbench Selection based on TOP_MODULE ───────────────────────────────────
-# top_module=core    → full wrapper testbench (exercises chip_interface + hd_top)
-# top_module=hd_top  → HD-core-only testbench (faster, omits PatterNet path)
-ifeq ($(TOP_MODULE),hd_top)
-  TB_FILE := $(TB_DIR)/tb_hd_top_timing.sv
-  SIM_TOP := tb_hd_top_timing
-else
-  TB_FILE := $(TB_DIR)/tb_core_timing.sv
-  SIM_TOP := tb_core_timing
-endif
-
-# ── PatterNet & rram_wrapper (only when TOP_MODULE=core) ───────────────────────
-# SYNTH_MODE=slow: full PatterNet RTL → netlist has pe, SRAMs, rram_wrapper
-# SYNTH_MODE=fast: PatterNet blackbox → netlist has "top" stub + rram_wrapper
-TSMC_SRAM := /opt/lib/tsmc/compiled/sram
-TSMC_RF   := /opt/lib/tsmc/compiled/rf
-PNET_MEMS_core := \
-	$(TSMC_SRAM)/ts1n40lpb8192x16m8swba_260a/VERILOG/ts1n40lpb8192x16m8swba_260a_tt1p1v25c.v \
-	$(TSMC_SRAM)/ts1n40lpb520x36m4swba_260a/VERILOG/ts1n40lpb520x36m4swba_260a_tt1p1v25c.v \
-	$(TSMC_SRAM)/ts1n40lpb2048x16m8swba_260a/VERILOG/ts1n40lpb2048x16m8swba_260a_tt1p1v25c.v \
-	$(TSMC_RF)/ts5n40lphsa136x16m4s_200a/VERILOG/ts5n40lphsa136x16m4s_200a_tt1p1v25c.v
-RRAM_STUB_core := $(HDL_DIR)/rram_wrapper_stub.v
-PE_STUB_core   := $(HDL_DIR)/pe_stub.v
-TOP_PNET_STUB  := $(HDL_DIR)/top_pnet_stub.sv
-
-# core+slow: PatterNet fully elaborated → need mems + pe + rram stubs
-CORE_EXTRAS_slow := $(PNET_MEMS_core) $(RRAM_STUB_core) $(PE_STUB_core)
-# core+fast: PatterNet blackbox → need top stub + rram stub only
-CORE_EXTRAS_fast := $(TOP_PNET_STUB) $(RRAM_STUB_core)
-
-# hd_top: netlist is hierarchical and references hd_enc (RTL); provide RTL for binding
-HD_TOP_EXTRAS := $(HDL_DIR)/hd_enc.sv
-
-# ── EDA Tool Commands ─────────────────────────────────────────────────────────
 DC_CMD  := dc_shell -f
 VCS_CMD := vcs
 
-.PHONY: all synth sim clean help
+# Clock period the testbench runs at (written by json_to_svh.py)
+CLK_PERIOD_NS = $(shell sed -n 's/^`define TB_CLK_PERIOD_NS *\([0-9.]*\).*/\1/p' $(TB_DIR)/tb_macros.svh)
+NETLIST_ENV   = TOP_MODULE=$(TOP_MODULE) SIM_TOP=$(SIM_TOP) CLK_PERIOD_NS=$(CLK_PERIOD_NS)
+
+# Generated files, relative to the hardware project. Every recipe that removes files
+# first runs check_hw, enters the hardware project and removes only names listed here.
+SIM_OUTPUTS   := reports/vcs_simulation.log reports/gate_sim_typ.sdf reports/activity.saif \
+                 reports/activity.vcd reports/initreg.cfg simv
+POWER_OUTPUTS := reports/report_power_saif.rpt reports/report_power_saif_hier.rpt reports/report_saif.rpt
+SYNTH_OUTPUTS := reports/*.rpt reports/synth_status.txt reports/synth_summary.txt \
+                 reports/synth_netlist.v reports/synth_netlist.ddc reports/synth_netlist.sdf \
+                 reports/synth_netlist.sdc
+
+.PHONY: all synth sim power clean help check_hw
 
 all: synth
 
 help:
 	@echo "Usage:"
-	@echo "  make synth [SYNTH_MODE=slow|fast] [TOP_MODULE=core|hd_top]"
-	@echo "  make sim   [SYNTH_MODE=slow|fast] [TOP_MODULE=core|hd_top] [DUMP_FORMAT=fsdb|vcd]"
+	@echo "  make synth [TOP_MODULE=hd_top|core] [SYNTH_MODE=fast|slow]"
+	@echo "  make sim   [TOP_MODULE=hd_top|core] [SYNTH_MODE=fast|slow] [ACTIVITY=saif|vcd|none]"
+	@echo "  make power [TOP_MODULE=hd_top|core]    (needs reports/activity.saif from make sim)"
 	@echo "  make clean"
 	@echo ""
-	@echo "  SYNTH_MODE:  slow (full RTL, default) | fast (blackbox PatterNet)"
-	@echo "  TOP_MODULE:  core (full wrapper) | hd_top (HD core only, default)"
-	@echo "               TOP_MODULE must match between synth and sim!"
-	@echo ""
-	@echo "  Path 3 testbench: $(TB_FILE)"
+	@echo "  TOP_MODULE and SYNTH_MODE must match between synth and sim."
+	@echo "  Hardware project: $(HW)"
+
+check_hw:
+	@test -n "$(HW)" -a -f "$(HW)/flow_config.tcl" -a -f "$(HW)/flow_config.mk" || { \
+	    echo "[DSE] ERROR: no hardware project at '$(HW)' (flow_config.tcl, flow_config.mk)."; \
+	    echo "       Set FSO_HW_DIR; see docs/hardware_interface.md."; exit 1; }
 
 # ── Path 2: Synthesis ─────────────────────────────────────────────────────────
 # synth_dse.tcl and config_macros.svh are generated by json_to_svh.py before this runs.
-# TOP_MODULE is already baked into synth_dse.tcl by json_to_svh.py (TOP_MODULE_PLACEHOLDER).
 # Old reports are deleted first, so a failed run cannot return the previous design.
-synth: $(TCL_SCRIPT) $(INCLUDE)/config_macros.svh
+synth: check_hw $(TCL_SCRIPT) $(INCLUDE)/config_macros.svh
 	@echo "[DSE] Starting Design Compiler synthesis (SYNTH_MODE=$(SYNTH_MODE), TOP_MODULE=$(TOP_MODULE))..."
 	@mkdir -p $(REPORTS)
-	rm -f $(REPORTS)/*.rpt $(NETLIST) $(REPORTS)/vcs_simulation.log
-	set -o pipefail; cd $(FSL_HD) && $(DC_CMD) ../eda_server_scripts/dc/synth_dse.tcl 2>&1 | tee reports/dc_dse_run.log
+	cd $(HW) && rm -f $(SYNTH_OUTPUTS) $(SIM_OUTPUTS)
+	set -o pipefail; cd $(HW) && $(DC_CMD) $(TCL_SCRIPT) 2>&1 | tee reports/dc_dse_run.log
 	@echo "[DSE] Synthesis complete. Reports in $(REPORTS)/"
 
 # ── Path 3: Gate-Level Simulation ─────────────────────────────────────────────
-# Uses LFSR-based testbench; no hex data files needed.
-# TB_FILE and SIM_TOP are selected based on TOP_MODULE above.
-# tb_macros.svh provides TB_CLK_PERIOD_NS (written by json_to_svh.py).
-#
-# IMPORTANT: TOP_MODULE and SYNTH_MODE must match the netlist.
-#   - synth with TOP_MODULE=core  → sim needs TOP_MODULE=core
-#   - synth with TOP_MODULE=hd_top → sim needs TOP_MODULE=hd_top
-#   - synth with SYNTH_MODE=slow → sim needs SYNTH_MODE=slow (full PatterNet libs)
-#   - synth with SYNTH_MODE=fast → sim needs SYNTH_MODE=fast (top stub only)
-#
-sim: $(NETLIST) $(TB_DIR)/tb_macros.svh $(TB_FILE)
-	@echo "[DSE] Path 3: Gate-level simulation (TOP_MODULE=$(TOP_MODULE), SYNTH_MODE=$(SYNTH_MODE), DUMP_FORMAT=$(DUMP_FORMAT))..."
-	@mkdir -p $(REPORTS)
-	rm -f $(FSL_HD)/simv $(REPORTS)/vcs_simulation.log
-	set -o pipefail; cd $(FSL_HD) && $(VCS_CMD) -full64 -sverilog \
-	    +define+GATE_SIM $(if $(JTAG_DEBUG),+define+JTAG_DEBUG,) \
-	    $(VCS_DUMP_OPT) \
-	    /opt/lib/tsmc/211005//tcbn40ulpbwp40_c170815_130d/TSMCHOME/digital/Front_End/verilog/tcbn40ulpbwp40_c170815_130a/tcbn40ulpbwp40_c170815.v \
+# What the simulation needs to give a result at all (each was found by a run
+# that failed without it):
+#   1. Delays. The cell and memory models have none of their own; without them a
+#      memory samples its inputs in the time step in which the flip-flops driving
+#      them change, and writes are lost. Design Compiler writes the SDF of the
+#      netlist, VCS annotates it. Timing checks stay off: this netlist has no
+#      clock tree and no wires, so the checks would not be those of a chip.
+#   2. A start state. The netlist's flip-flops have no reset pin and unwritten
+#      memory words read X; see gate_sim_setup.py.
+# The netlist is simulated as it is: no RTL is added for logic the netlist lacks.
+# The run is an error unless the testbench prints TB_RESULT: PASS (VCS exits 0
+# after $fatal, so the log is checked).
+sim: check_hw $(NETLIST) $(TB_DIR)/tb_macros.svh
+	@echo "[DSE] Path 3: gate-level simulation (TOP_MODULE=$(TOP_MODULE), SYNTH_MODE=$(SYNTH_MODE), ACTIVITY=$(ACTIVITY))..."
+	@test -n "$(SIM_TOP)" -a -n "$(SIM_TB)" || { \
+	    echo "[DSE] ERROR: flow_config.mk names no testbench for TOP_MODULE=$(TOP_MODULE)."; exit 1; }
+	cd $(HW) && rm -f $(SIM_OUTPUTS) $(POWER_OUTPUTS)
+	set -o pipefail; cd $(HW) && $(NETLIST_ENV) $(DC_CMD) $(SCRIPTS)/dc/netlist_sdf.tcl 2>&1 | tee reports/dc_netlist_sdf.log
+	@test -s $(SDF) || { echo "[DSE] ERROR: no SDF; see reports/dc_netlist_sdf.log"; exit 1; }
+	cd $(HW) && python3 $(SCRIPTS)/gate_sim_setup.py --sdf reports/gate_sim_typ.sdf \
+	    --dut $(SIM_TOP).dut --value "$(INIT_VALUE)" --memory $(INIT_MEM)
+	set -o pipefail; cd $(HW) && \
+	wrappers=""; for f in $(SIM_WRAPPERS); do \
+	    m=$$(basename $$f .sv); \
+	    grep -qE "^module +$$m[ (]" reports/synth_netlist.v || wrappers="$$wrappers $$f"; \
+	done; \
+	$(VCS_CMD) -full64 -sverilog -timescale=1ns/1ps +notimingcheck \
+	    +define+GATE_SIM $(SIM_DEFINES) \
+	    -sdf typ:$(SIM_TOP).dut:reports/gate_sim_typ.sdf \
+	    +vcs+initreg+config+reports/initreg.cfg \
+	    $(VCS_ACT_OPT) $(SIM_EXTRA) \
+	    $(SIM_MODELS) \
 	    $(NETLIST) \
-	    verilog/hdl/sub_module.sv \
-	    verilog/hdl/sram_sp_256x64.sv \
-	    verilog/hdl/sram_sp_4096x64.sv \
-	    verilog/hdl/rf_sp_32x32.sv \
-	    $(RF_LIB)/ts1n40lpb256x32m4mwba_260a/VERILOG/ts1n40lpb256x32m4mwba_260a_tt1p1v25c.v \
-	    $(RF_LIB)/ts1n40lpb4096x64m4swba_260a/VERILOG/ts1n40lpb4096x64m4swba_260a_tt1p1v25c.v \
-	    $(RF_LIB)/ts5n40lphsa32x32m2s_200a/VERILOG/ts5n40lphsa32x32m2s_200a_tt1p1v25c.v \
-	    $(if $(filter core,$(TOP_MODULE)),$(CORE_EXTRAS_$(SYNTH_MODE)),) \
-	    $(if $(filter hd_top,$(TOP_MODULE)),$(HD_TOP_EXTRAS),) \
-	    $(TB_FILE) \
+	    $$wrappers \
+	    $(SIM_TB) \
 	    +incdir+verilog/include \
 	    +incdir+verilog/tb \
 	    -top $(SIM_TOP) \
 	    -o simv \
 	    2>&1 | tee reports/vcs_compile.log
-	@echo "[DSE] Running simulation (top=$(SIM_TOP), activity→$(ACTIVITY))..."
-	set -o pipefail; cd $(FSL_HD) && ./simv 2>&1 | tee reports/vcs_simulation.log
-	@echo "[DSE] Simulation complete. Activity: $(ACTIVITY)"
+	@echo "[DSE] Running simulation (top=$(SIM_TOP))..."
+	set -o pipefail; cd $(HW) && ./simv 2>&1 | tee reports/vcs_simulation.log
+	@grep -q "^TB_RESULT: PASS" $(REPORTS)/vcs_simulation.log || { \
+	    echo "[DSE] ERROR: the testbench did not report PASS:"; \
+	    grep -E "^TB_(RESULT|ERROR)" $(REPORTS)/vcs_simulation.log || echo "       no TB_RESULT line"; exit 1; }
+	@if [ -s $(SAIF_FILE) ]; then \
+	    $(MAKE) --no-print-directory -f $(SCRIPTS)/Makefile power TOP_MODULE=$(TOP_MODULE) FSO_HW_DIR=$(HW); fi
+	@echo "[DSE] Simulation complete."
+
+# ── Activity-based power ──────────────────────────────────────────────────────
+# Design Compiler annotates the netlist with the SAIF of the inference window and
+# reports power at the clock period the testbench ran at.
+power: check_hw $(NETLIST) $(TB_DIR)/tb_macros.svh
+	@test -s $(SAIF_FILE) || { echo "[DSE] ERROR: $(SAIF_FILE) not found. Run 'make sim ACTIVITY=saif' first."; exit 1; }
+	cd $(HW) && rm -f $(POWER_OUTPUTS)
+	set -o pipefail; cd $(HW) && $(NETLIST_ENV) $(DC_CMD) $(SCRIPTS)/dc/power_saif.tcl 2>&1 | tee reports/dc_power_saif.log
+	@test -s $(REPORTS)/report_power_saif.rpt || { echo "[DSE] ERROR: no power report; see reports/dc_power_saif.log"; exit 1; }
+	@echo "[DSE] Activity-based power: $(REPORTS)/report_power_saif.rpt"
 
 # ── Dependency Guards ─────────────────────────────────────────────────────────
-$(TCL_SCRIPT):
-	@echo "[DSE] ERROR: $(TCL_SCRIPT) not found."
-	@echo "       Run json_to_svh.py first (called automatically by eda_server.py)."
-	@exit 1
-
-$(INCLUDE)/config_macros.svh:
-	@echo "[DSE] ERROR: config_macros.svh not found."
-	@echo "       Run json_to_svh.py first."
-	@exit 1
-
-$(TB_DIR)/tb_macros.svh:
-	@echo "[DSE] ERROR: $(TB_DIR)/tb_macros.svh not found."
-	@echo "       Run json_to_svh.py first (writes tb_macros.svh with TB_CLK_PERIOD_NS)."
-	@exit 1
-
-$(TB_FILE):
-	@echo "[DSE] ERROR: Testbench not found at $(TB_FILE)."
-	@echo "       Expected testbench for TOP_MODULE=$(TOP_MODULE)."
+$(TCL_SCRIPT) $(INCLUDE)/config_macros.svh $(TB_DIR)/tb_macros.svh:
+	@echo "[DSE] ERROR: $@ not found. Run json_to_svh.py first (eda_server.py does it for every job)."
 	@exit 1
 
 $(NETLIST):
-	@echo "[DSE] ERROR: Netlist not found at $(NETLIST)."
-	@echo "       Run 'make synth' first."
+	@echo "[DSE] ERROR: $(NETLIST) not found. Run 'make synth' first."
 	@exit 1
 
 # ── Clean ─────────────────────────────────────────────────────────────────────
-clean:
-	@echo "[DSE] Removing DSE-generated artifacts from fsl-hd/..."
-	rm -f  $(TCL_SCRIPT)
-	rm -f  $(INCLUDE)/config_macros.svh
-	rm -f  $(TB_DIR)/tb_macros.svh
-	rm -rf $(REPORTS)/*
-	rm -f  $(FSL_HD)/simv
-	rm -rf $(FSL_HD)/simv.daidir $(FSL_HD)/csrc
-	@echo "[DSE] Clean complete."
+clean: check_hw
+	rm -f $(TCL_SCRIPT)
+	cd $(HW) && rm -f $(SYNTH_OUTPUTS) $(SIM_OUTPUTS) $(POWER_OUTPUTS) \
+	    verilog/include/config_macros.svh verilog/tb/tb_macros.svh

@@ -1,0 +1,34 @@
+\section{Parameterized HD Core}
+\label{sec:core}
+
+\begin{table}[t]
+\centering
+\caption{Build parameters of the HD core. The reference configuration has the sizes that the original RTL had built in.}
+\label{tab:params}
+\footnotesize\setlength{\tabcolsep}{4pt}
+\begin{tabularx}{\columnwidth}{@{}>{\raggedright\arraybackslash}X >{\raggedright\arraybackslash}p{0.30\columnwidth} r@{}}
+\toprule
+Parameter & Values & Reference \\
+\midrule
+Inputs per adder tree, $x$ & 2, 4, 8 & 8 \\
+Adder trees, $y$ & 8, 16, 32 & 32 \\
+Longest hypervector (bits) & multiple of 64, up to 8,128 & 4,096 \\
+Class slots & 16, 32, 64, 128 & 128 \\
+Class memory (64-bit words) & 256, 512, 1,024, 4,096 & 4,096 \\
+Training unit & present, absent & present \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+The parameters should let a designer shrink the hardware without retraining the model. We therefore fix what the core computes and vary only what computes it. The projection, the 64-bit word and the instruction format stay the same in every build. A smaller encoder computes the same word in more cycles.
+
+Let $W$ denote the number of 64-bit words of a hypervector, $s$ the features per segment, $x$ the inputs of an adder tree and $y$ the number of trees. One inference with ten classes takes
+\begin{align}
+N &= 15 + W\left[3.5 + \tfrac{32}{y}\,c_x + \left(\tfrac{s}{8}-1\right)\left(1.25 + p\right)\right], \label{eq:cycles}\\
+p &= \tfrac{8}{x}\cdot\tfrac{32}{y}, \qquad c_8 = 23,\; c_4 = 25,\; c_2 = 32 \nonumber
+\end{align}
+cycles, rounded up, for segments of up to 32 features. The constant $c_x$ is the number of cycles that 32 trees need for one word with eight features, and $p$ is the number of passes that every further eight features take. Eq.~\ref{eq:cycles} reproduces the simulated cycle count of all \N{space.passed} builds that meet timing. It states the price of a small encoder. With eight features per segment, halving the trees nearly doubles the latency, while going from eight to four inputs adds less than 10\%.
+
+Class slots set how many distance counters the search unit holds. The hypervector length sets the width of those counters, and the class memory sets how many hypervectors fit. The reference configuration has slots for 128 classes and holds 64 hypervectors of 4,096 bits or 128 of 2,048 bits. A program selects a shorter hypervector than the build allows with an instruction, so one build serves several lengths.
+
+We verify a build at two levels. In RTL simulation, an independent model of the encoder checks every word of the hypervector. All \N{rtl.words} words of \N{rtl.runs} runs match, across all encoder sizes and segments of 8 to 64 features. In RTL and in gate-level simulation, the testbench checks the prediction and its distance margin, the gap to the second-nearest class, for a pseudo-random stimulus. With the reference values, the parameterized core matches the original RTL bit by bit and cycle by cycle on this stimulus. The two differ in one place: between its two stages, the encoder scales down the sums of segments longer than eight features, and the original RTL ignores the sign in this step. The parameterized core corrects it. Its synthesis and simulation agree as well: \N{ref.area}\um{} against \N{orig.area}\um{}, and \N{ref.energy}\,nJ against \N{orig.energy}\,nJ per inference.

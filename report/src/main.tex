@@ -1,0 +1,50 @@
+% Full-Stack Accelerator Evaluation on HDnn-PIM
+% Built by report/build.py. Numbers come from ../generated/numbers.tex, figures from ../figures/.
+\documentclass[conference]{IEEEtran}
+\usepackage[T1]{fontenc}
+\usepackage{graphicx}
+\usepackage{amsmath}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{xcolor}
+\usepackage{microtype}
+\usepackage{cite}
+\usepackage[hidelinks]{hyperref}
+\graphicspath{{../figures/}}
+
+% A number from the result files: \N{key}. An unknown key stops the build.
+\makeatletter
+\newcommand{\N}[1]{\@ifundefined{num@#1}{\errmessage{Number '#1' is not in generated/numbers.tex}}{\@nameuse{num@#1}}}
+\makeatother
+\input{../generated/numbers.tex}
+
+\newcommand{\um}{\,$\mu$m$^2$}
+\newcommand{\uJ}{\,$\mu$J}
+\newcommand{\us}{\,$\mu$s}
+
+% let figures stay near their text
+\renewcommand{\topfraction}{0.9}\renewcommand{\dbltopfraction}{0.9}
+\renewcommand{\bottomfraction}{0.6}\renewcommand{\textfraction}{0.08}
+\renewcommand{\floatpagefraction}{0.8}\renewcommand{\dblfloatpagefraction}{0.8}
+\setcounter{topnumber}{3}\setcounter{dbltopnumber}{2}\setcounter{totalnumber}{5}
+
+\begin{document}
+
+\title{Full-Stack Accelerator Evaluation on HDnn-PIM}
+\author{\IEEEauthorblockN{Chi-Han Chiu}
+\IEEEauthorblockA{Computer Engineering, University of California, San Diego\\
+c8chiu@ucsd.edu}}
+\maketitle
+
+\input{sections/00_abstract}
+\input{sections/01_introduction}
+\input{sections/02_background}
+\input{sections/03_core}
+\input{sections/04_flow}
+\input{sections/05_results}
+\input{sections/06_conclusion}
+
+\bibliographystyle{IEEEtran}
+\bibliography{references}
+
+\end{document}

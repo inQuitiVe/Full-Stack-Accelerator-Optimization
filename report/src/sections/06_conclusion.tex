@@ -1,0 +1,5 @@
+\section{Conclusion}
+
+An HD core can be sized for its task without touching the model, if the build does not change what the core computes. For ten classes and inference only, this saves \N{cap.all.area_pct}\% of the area and \N{cap.all.energy_pct}\% of the energy at the same latency and accuracy. Beyond that point the choices trade: fewer adder trees buy area with energy and latency, and a shorter hypervector buys all three with accuracy. The smallest build we measured, with 1,024 bits and 8 trees of four inputs, occupies \N{small.area_mm2}\,mm$^2$ and spends \N{small.energy0}\,nJ per inference, \N{small.area_ratio}$\times$ less area and \N{small.energy_ratio}$\times$ less energy than the reference configuration, at \N{small.latency}\us{} instead of \N{ref.latency}\us{}.
+
+The numbers can be compared because each passed the same checks: the netlist links, it meets timing, and the simulated inference predicts the expected class. The repository regenerates every figure and number of this report from the result files with one command.

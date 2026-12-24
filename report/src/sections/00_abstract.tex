@@ -1,0 +1,7 @@
+\begin{abstract}
+Hyperdimensional (HD) classification hardware is usually written for one size. Which part of it a given task can do without is then an open question, because the answer takes measured area, latency and energy for many builds. We parameterize the HD core of the HDnn-PIM accelerator in its encoder, hypervector length, class capacity and training unit, so that builds of the same hypervector length compute the same hypervectors. A flow takes one parameter set to accuracy in a software model and to area, timing, cycles and power on a synthesis server. It returns an area only for a netlist that links, and cycles, power and energy only if the netlist also meets timing and predicts the expected class in gate-level simulation. In a 40\,nm library, before layout, the reference configuration occupies \N{ref.area_mm2}\,mm$^2$ and spends \N{ref.energy0}\,nJ per inference. Sized for ten classes and inference only, the core needs \N{cap.all.area_pct}\% less area and \N{cap.all.energy_pct}\% less energy at the same latency. Shortening the hypervector from 4,096 to 1,024 bits saves \N{len.energy_saved_pct}\% of the remaining energy and \N{len.cycles_saved_pct}\% of the cycles, for about \N{acc.len_cost} point of MNIST accuracy.
+\end{abstract}
+
+\begin{IEEEkeywords}
+hyperdimensional computing, hardware accelerator, design space exploration, logic synthesis, gate-level simulation
+\end{IEEEkeywords}
