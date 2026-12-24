@@ -14,7 +14,8 @@ The sets are in experiments.py. A design that several sets contain is evaluated 
 Paths 2 and 3 need only Python and a connection to the EDA server; Path 1 needs the container.
 
 The output file is rewritten after every design, so an interrupted run keeps what it has;
---resume skips the designs that are already in the file with a final result.
+--resume skips the designs that are already in the file with a final result. It refuses a file
+whose results were made with other settings.
 """
 
 from __future__ import annotations
@@ -143,6 +144,25 @@ def write_results(path: str, meta: Dict[str, Any], records: List[Dict[str, Any]]
     os.replace(temporary, path)
 
 
+class OtherSettings(ValueError):
+    """The output file holds results that must not be mixed with those of this run."""
+
+
+def changed_settings(record: Dict[str, Any], paths: List[int], config: Dict[str, Any]) -> List[str]:
+    """Names of the settings in which a stored record differs from this run.
+
+    The seed and the settings of the software model count only when Path 1 runs.
+    """
+    if record["paths"] != paths:
+        return ["paths"]
+    if 1 not in paths:
+        return []
+    provenance = record.get("provenance") or {}
+    saved = {"seed": provenance.get("seed"), **(provenance.get("training_config") or {})}
+    current = json.loads(json.dumps(config))        # as the file stores it
+    return [name for name in ("seed", "data", "training", "hardware") if saved.get(name) != current.get(name)]
+
+
 def run(
     selected: List[Dict[str, Any]],
     paths: List[int],
@@ -167,7 +187,11 @@ def run(
     records: List[Dict[str, Any]] = []
     if resume and os.path.exists(output):
         with open(output, encoding="utf-8") as f:
-            records = [r for r in json.load(f)["results"] if r["status"] == "success" and r["paths"] == paths]
+            records = [r for r in json.load(f)["results"] if r["status"] == "success"]
+    for record in records:
+        changed = changed_settings(record, paths, config)
+        if changed:
+            raise OtherSettings(f"{output} holds results of other settings ({', '.join(changed)}): use another --output")
     done = {signature(r["params"]) for r in records}
 
     run_info = run_provenance(os.path.dirname(_WORKSPACE), copy.deepcopy(config))
@@ -227,8 +251,11 @@ def main(argv: Optional[List[str]] = None) -> int:
     config = load_config() if 1 in args.paths else {}
     if os.path.exists(args.output) and not args.resume:
         parser.error(f"{args.output} exists: use --resume to continue it, or another --output")
-    records = run(selected, args.paths, config, args.output, args.eda_host, args.eda_port,
-                  args.accuracy_threshold, args.resume)
+    try:
+        records = run(selected, args.paths, config, args.output, args.eda_host, args.eda_port,
+                      args.accuracy_threshold, args.resume)
+    except OtherSettings as exc:
+        parser.error(str(exc))
     failed = [r for r in records if r["status"] != "success"]
     logger.info("%d designs, %d failed; %s", len(records), len(failed), args.output)
     return 1 if failed else 0

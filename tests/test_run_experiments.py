@@ -2,6 +2,8 @@
 
 Run from the repository root:  python3 -m unittest discover -s tests -v
 """
+import contextlib
+import io
 import json
 import logging
 import os
@@ -68,16 +70,16 @@ class Run(unittest.TestCase):
         self.output = os.path.join(tmp.name, "out.json")
         self.seeds, self.jobs = [], []
 
-    def run_designs(self, params, paths, software=None, hardware=None, **options):
+    def run_designs(self, params, paths, software=None, hardware=None, config=CONFIG, **options):
         def path1(p, data, *args, **kwargs):
-            self.assertEqual(data["seed"], 7)
+            self.assertEqual(data["seed"], config["seed"])
             return dict((software or (lambda p: SOFTWARE))(p))
 
         def evaluate(p, simulate, **kwargs):
             self.jobs.append((p, simulate))
             return (hardware or (lambda p: hardware_result()))(p)
 
-        return rx.run([{"sets": ["t"], "params": p} for p in params], paths, CONFIG, self.output,
+        return rx.run([{"sets": ["t"], "params": p} for p in params], paths, config, self.output,
                       path1=path1, hardware=evaluate, set_seed=self.seeds.append, **options)
 
     def stored(self):
@@ -135,6 +137,32 @@ class Run(unittest.TestCase):
         records = self.run_designs([{"a": 1}], [3], resume=True)
         self.assertEqual((len(self.jobs), [r["status"] for r in records]), (1, ["success"]))
 
+    def test_resume_refuses_results_of_other_settings(self):
+        """Otherwise one file holds designs trained in different ways, under the settings of the last run."""
+        self.run_designs([{"a": 1}], [1])
+        before = self.stored()
+        for change, name in (({"seed": 8}, "seed"), ({"training": {"cnn_epochs": 10}}, "training"),
+                             ({"data": {"dataset": "cifar10"}}, "data"), ({"hardware": {"type": "timeloop"}}, "hardware")):
+            with self.subTest(setting=name):
+                with self.assertRaisesRegex(ValueError, r"other settings \(%s\)" % name):
+                    self.run_designs([{"a": 1}, {"a": 2}], [1], config={**CONFIG, **change}, resume=True,
+                                     software=lambda p: self.fail("a design was evaluated"))
+                self.assertEqual(self.stored(), before)
+
+    def test_resume_refuses_results_of_other_paths(self):
+        self.run_designs([{"a": 1}], [2])
+        before = self.stored()
+        with self.assertRaisesRegex(ValueError, r"other settings \(paths\)"):
+            self.run_designs([{"a": 1}], [3], resume=True)
+        self.assertEqual(self.stored(), before)
+
+    def test_resume_of_hardware_results_ignores_the_training_settings(self):
+        """Paths 2 and 3 train nothing, and the command line gives them no settings."""
+        self.run_designs([{"a": 1}], [3])
+        self.jobs = []
+        self.run_designs([{"a": 1}, {"a": 2}], [3], config={}, resume=True)
+        self.assertEqual([p["a"] for p, _ in self.jobs], [2])
+
     def test_every_design_is_trained_with_the_same_seed(self):
         self.run_designs([{"a": 1}, {"a": 2}], [1])
         self.assertEqual(self.seeds, [7, 7])
@@ -156,6 +184,18 @@ class CommandLine(unittest.TestCase):
         for text in ("", "4", "one"):
             with self.assertRaises(rx.argparse.ArgumentTypeError):
                 rx.parse_paths(text)
+
+
+    def test_a_refused_resume_is_a_usage_error(self):
+        """The command ends with the reason, not with a traceback."""
+        with tempfile.TemporaryDirectory() as tmp:
+            output = os.path.join(tmp, "out.json")
+            rx.write_results(output, {}, [{"params": {"a": 1}, "paths": [2], "status": "success", "provenance": {}}])
+            errors = io.StringIO()
+            with contextlib.redirect_stderr(errors), self.assertRaises(SystemExit) as stop:
+                rx.main(["--set", "reference", "--paths", "3", "--resume", "-o", output])
+            self.assertEqual(stop.exception.code, 2)
+            self.assertIn("other settings (paths)", errors.getvalue())
 
 
 class Commit(unittest.TestCase):
