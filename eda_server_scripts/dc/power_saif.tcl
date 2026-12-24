@@ -28,6 +28,16 @@ if {![file exists reports/activity.saif]} {
 }
 reset_switching_activity
 read_saif -input reports/activity.saif -instance_name $dut_path -verbose > reports/read_saif.log
+# With a damaged file or an unknown instance, read_saif prints an error and returns, and
+# report_power would use the default activity of the tool. The log is searched because the
+# error count of the tool leaves out the errors about the file format.
+set fso_fh [open reports/read_saif.log]
+set fso_saif_log [read $fso_fh]
+close $fso_fh
+if {[regexp -line {^Error} $fso_saif_log]} {
+    puts "POWER_ERROR: the activity was not read; see the \"Error:\" lines of reports/read_saif.log"
+    exit 1
+}
 report_saif -hier > reports/report_saif.rpt
 report_power -nosplit > reports/report_power_saif.rpt
 report_power -hierarchy -levels 1 -nosplit > reports/report_power_saif_hier.rpt
