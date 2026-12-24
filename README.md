@@ -40,7 +40,7 @@ flowchart TB
 | Exploration | Compared ways to drive licensed tools from a remote client | [Design exploration](#design-exploration) |
 | Architecture | Three evaluation steps, each run only if the previous one passes | `workspace/dse_framework/` |
 | Design | Client, job server, Verilog header and script generator, report parsers | `workspace/`, `eda_server_scripts/` |
-| Verification | Testbenches that generate their own input for the netlist, flow tests with fake tools | `fsl-hd/verilog/tb/`, `tests/` |
+| Verification | Testbenches that generate their own input for the netlist (kept with the RTL, not in this repository), flow tests with fake tools | `tests/` |
 | Experiments | Swept clock frequency and synthesis options, sampled hardware sizes | `results/` |
 
 ## Design exploration
@@ -157,7 +157,6 @@ python3 run_exploration.py --path2 --path3 --top-module hd_top --eda-host <addre
 ```
 workspace/           client, optimizer and experiment scripts
 eda_server_scripts/  job server, generator, report parsers
-fsl-hd/              testbenches and headers for the accelerator
 results/             recorded runs and summary table
 tests/               flow tests and fake EDA tools
 docs/, essay/        notes and report drafts (partly in Chinese)

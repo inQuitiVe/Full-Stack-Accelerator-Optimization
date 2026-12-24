@@ -39,8 +39,13 @@ class ServerFlow(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.dir = Path(tmp.name)
-        for name in ("eda_server_scripts", "fsl-hd"):
-            shutil.copytree(ROOT / name, self.dir / name, ignore=shutil.ignore_patterns("reports", "__pycache__"))
+        shutil.copytree(ROOT / "eda_server_scripts", self.dir / "eda_server_scripts",
+                        ignore=shutil.ignore_patterns("__pycache__"))
+        # The hardware project is not in this repository; the fake tools need only its folders and file names.
+        for name in ("include", "tb"):
+            (self.dir / "fsl-hd" / "verilog" / name).mkdir(parents=True)
+        for name in ("tb_core_timing.sv", "tb_hd_top_timing.sv"):
+            (self.dir / "fsl-hd" / "verilog" / "tb" / name).touch()
         self.reports = self.dir / "fsl-hd" / "reports"
         self.port, self.job = free_port(), 0
         log = open(self.dir / "server.log", "w")

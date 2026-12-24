@@ -108,7 +108,7 @@ The testbench loads `rows × 256 / HV_SEG_WIDTH` weight words.
 | tb_core_timing | inp_buf[0] | 64-bit | bits [19:13] (7 bits) | bits [12:9] (4 bits) |
 | tb_hd_top_timing | inp_buf[64] | 16-bit | bits [15:12] (4 bits) | bits [11:8] (4 bits) |
 
-Both formats support 10 classes (MNIST/CIFAR-10). See [hardware_modification_report.md](hardware_modification_report.md) for RTL handoff.
+Both formats support 10 classes (MNIST/CIFAR-10).
 
 ## Testbench
 
