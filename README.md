@@ -4,7 +4,7 @@
 
 **Why it is needed.** An accelerator core is usually written for one size, and a task rarely needs all of it. HDnn-PIM classifies by comparing long binary vectors (hyperdimensional computing, HD), and its HD core has distance counters for 128 classes (class slots) and a training unit. For a 10-class task that only runs inference, 47% of the area and 45% of the energy buy nothing. Finding this out takes measured numbers for many builds, from tools that report an area even when half of the circuit did not link.
 
-**What I contributed.** A parameterized HD core in which builds of the same vector length compute the same vectors, and a flow that takes one parameter set to accuracy, area, timing, cycles and power. The flow returns an area only if the netlist links, and cycles, power and energy only if it also meets timing and predicts the right class in gate-level simulation. With it I measured 41 builds, from 0.086 to 0.393 mm² and from 50 to 848 nJ per inference.
+**What I contributed.** A parameterized HD core in which builds of the same vector length compute the same vectors, and a flow that takes one parameter set to accuracy, area, timing, cycles and power. A number is only reported when the design behind it works: an area only if the netlist links, and cycles, power and energy only if it also meets timing and predicts the right class in gate-level simulation. With this flow I measured 41 builds, from 0.086 to 0.393 mm² and from 50 to 848 nJ per inference.
 
 ![Area and energy of the HD core when one capacity is reduced](report/figures/fig2_sizing.png)
 
@@ -48,7 +48,6 @@ flowchart TB
 | Flow | Job server, header and script generator, one synthesis script, report parsers | `eda_server_scripts/` |
 | Verification | Bit-exact check of the parameterized core, self-checking gate-level simulation, unit tests with fake tools | [Verification](#verification), `tests/` |
 | Experiments | 41 builds, encoder accuracy, seed study | [`results/`](results/README.md) |
-| Audit | Traced the first campaign to its logs and replaced its numbers | [Corrections](docs/reference.md#corrections) |
 
 ## Design exploration
 
@@ -65,7 +64,7 @@ flowchart TB
 2. **Path 2, synthesis.** The server writes the parameters into a header and a synthesis script and runs Design Compiler.
 3. **Path 3, gate-level simulation.** VCS runs one inference on the netlist with its delays and checks the prediction. Design Compiler computes power from the activity of that inference.
 
-The client is `workspace/run_experiments.py` for a fixed list of designs and `workspace/run_exploration.py` for Bayesian optimization. The server is `eda_server_scripts/eda_server.py`. It runs one job at a time and returns numbers with digests of the parameters, scripts and netlist. No design file or report leaves the server.
+The client is `workspace/run_experiments.py` for a fixed list of designs, the one behind the 41 builds here, and `workspace/run_exploration.py` for Bayesian optimization. The server is `eda_server_scripts/eda_server.py`. It runs one job at a time and returns numbers with digests of the parameters, scripts and netlist. No design file or report leaves the server.
 
 ## Verification
 
@@ -78,15 +77,13 @@ The client is `workspace/run_experiments.py` for a fixed list of designs and `wo
 | Client to server | Three jobs over the network with the real tools: an illegal one, the reference, the smallest build | Refused with the reason, and two results equal to those of the same jobs run on the server directly |
 | Flow code | 138 unit tests with fake Design Compiler and VCS | Pass (`python3 -m unittest discover -s tests`) |
 
-**Not covered.** The numbers are before layout: no clock tree, no wires, hold not fixed. Without clock gating, slack leaves out 122 to 199 endpoints at and behind the latches of the controller, which the original RTL has as well. Power is for one stimulus with ten classes. The chip-level top with the CNN front end was not evaluated. The Bayesian optimizer was tested with a stand-in evaluator, and no result here comes from it.
-
 ## Results
 
 1. **Unused capacity is the first thing to remove.** Going from 128 to 16 class slots saves 23% of the area and 30% of the energy. The training unit is idle during inference and still takes 15% of the energy.
 2. **Fewer adder trees save area and cost energy.** In the sized core, 8 trees of 4 inputs instead of 32 trees of 8 save 33% of the area, and one inference takes 1.5× the energy, because everything else is clocked for longer. Narrower trees alone save both: in the reference, 32 trees of 4 inputs save 9% of the area and 4% of the energy for 7% more cycles.
 3. **A short vector saves everything at once.** In the sized core, from 4,096 to 1,024 bits: 68% less energy, 68% fewer cycles, 26% less area. The accuracy on MNIST, measured with 400 features and the same segment lengths (3,200 and 832 bits), falls from 89.5% to 88.2%.
 4. **Clock gating needs simulated activity to be judged.** It saves 18% of the energy in the reference and 12% in the sized core. The estimate without simulation says 42% and 14%.
-5. **Software and hardware encode differently.** On the same MNIST features the encoder of the core is 1.6 to 2.0 points less accurate than the software model, if negative features are clipped to zero.
+5. **Judge accuracy with the encoder of the hardware.** On the same MNIST features the software model reads 1.6 to 2.0 points higher than the encoder of the core, if negative features are clipped to zero.
 
 ![Area and energy against latency for three vector lengths and four encoder sizes](report/figures/fig3_length_encoder.png)
 
