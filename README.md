@@ -123,7 +123,7 @@ results/             data behind every number
 report/              source and build of the report
 docs/                reference, hardware interface
 tests/               unit tests and fake EDA tools
-essay/               first draft of the report (March 2026)
+essay/               essay on the evaluation flow
 ```
 
 ## Credits
