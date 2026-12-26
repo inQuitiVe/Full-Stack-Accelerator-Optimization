@@ -2,9 +2,13 @@
 
 [![CI](https://github.com/inQuitiVe/Full-Stack-Accelerator-Optimization/actions/workflows/ci.yml/badge.svg)](https://github.com/inQuitiVe/Full-Stack-Accelerator-Optimization/actions/workflows/ci.yml)
 
+![The flow builds and checks 41 versions of the HD core and plots the area and energy of each: 0.393 mm² and 281 nJ for the reference, 0.208 mm² and 155 nJ sized for 10 classes, 0.086 mm² and 79 nJ with shorter vectors and a smaller encoder](docs/design-space.webp)
+
+*41 builds of one accelerator core. Each point is a build that meets timing and predicts the right class in gate-level simulation.*
+
 **Why it is needed.** An accelerator core is usually written for one size, and a task rarely needs all of it. HDnn-PIM classifies by comparing long binary vectors (hyperdimensional computing, HD), and its HD core has distance counters for 128 classes (class slots) and a training unit. For a 10-class task that only runs inference, 47% of the area and 45% of the energy buy nothing. Finding this out takes measured numbers for many builds, from tools that report an area even when half of the circuit did not link.
 
-**What I contributed.** A parameterized HD core in which builds of the same vector length compute the same vectors, and a flow that takes one parameter set to accuracy, area, timing, cycles and power. A number is only reported when the design behind it works: an area only if the netlist links, and cycles, power and energy only if it also meets timing and predicts the right class in gate-level simulation. With this flow I measured 41 builds, from 0.086 to 0.393 mm² and from 50 to 848 nJ per inference.
+**What it does.** The flow takes one parameter set to accuracy, area, timing, cycles and power. It builds a parameterized HD core, in which builds of the same vector length compute the same vectors. A number is only reported when the design behind it works: an area only if the netlist links, and cycles, power and energy only if it also meets timing and predicts the right class in gate-level simulation. The flow has measured 41 builds, from 0.086 to 0.393 mm² and from 50 to 848 nJ per inference.
 
 ![Area and energy of the HD core when one capacity is reduced](report/figures/fig2_sizing.png)
 
@@ -39,7 +43,7 @@ flowchart TB
     server -->|"JSON reply"| out["Area, slack, cycles, power"]
 ```
 
-## What I did
+## How it was built
 
 | Stage | Work | Where |
 |---|---|---|
